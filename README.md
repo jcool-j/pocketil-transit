@@ -2,7 +2,7 @@
 
 בונים חבילת תחבורה ציבורית במכשיר או במחשב. מעבירים את קובץ ה־ZIP הסגור אל PocketIL ובוחרים **הגדרות ← ניווט ותחבורה ציבורית ← ייבוא חבילת תחבורה מקובץ**.
 
-**Branch preview for review.** The existing [Android download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.apk) and [desktop download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.jar) predate these fixes. Use a local build to validate this branch. Neither the helper update nor PocketIL's transit feature has been released.
+**Obsolete public downloads · branch preview for review.** The existing [Android download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.apk) and [desktop download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.jar) predate these fixes. Use a local build to validate this branch. Neither the helper update nor PocketIL's transit feature has been released.
 
 ## Make a package
 
@@ -24,3 +24,11 @@ Keep a full ZIP for first installation and recovery. On Android, after a full bu
 - The walking graph is built from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) via Geofabrik under ODbL. The graph workflow is restricted to main.
 - [Package format](docs/FORMAT.md) and shared Java builder in `core/`. GPL-3.0 for the code. Both interfaces use [Heebo under SIL OFL 1.1](shared/assets/fonts/OFL-Heebo.txt), copied from PocketIL's UI resources.
 - The manual publication workflow runs only on main. It requires a dedicated helper signer and a matching public certificate digest. No debug APK can serve as its release input. Verify update compatibility with the previous helper before any approved publication.
+
+## Android upgrade limits
+
+The helper uses a separate signing identity. An installation signed with the old debug key must be uninstalled before installing a helper signed with a different key. Save any needed ZIP to Downloads first. Uninstalling the helper clears its private workspace. Leave PocketIL itself installed.
+
+מי שהתקין כלי עזר שנחתם במפתח בדיקה יצטרך לשמור את החבילה בתיקיית ההורדות ולהסיר את כלי העזר הישן לפני התקנת כלי שנחתם במפתח אחר. אין להסיר את PocketIL.
+
+The isolated helper build reads only `TRANSIT_TOOL_KEYSTORE`, `TRANSIT_TOOL_KEYSTORE_PASSWORD`, `TRANSIT_TOOL_KEY_ALIAS` and `TRANSIT_TOOL_KEY_PASSWORD`. The manual workflow expects dedicated `TOOL_*` secrets and the public `TOOL_SIGNER_SHA256` certificate digest. Identity, secure storage, backup and delivery require owner approval before provisioning. No signer is needed to run the debug checks.

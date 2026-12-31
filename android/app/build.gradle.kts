@@ -29,12 +29,12 @@ android {
     // silently substitute a debug certificate in a distributable build.
     signingConfigs {
         create("release") {
-            val ksPath = System.getenv("POCKETIL_KEYSTORE")
+            val ksPath = System.getenv("TRANSIT_TOOL_KEYSTORE")
             if (!ksPath.isNullOrEmpty() && file(ksPath).exists()) {
                 storeFile = file(ksPath)
-                storePassword = System.getenv("POCKETIL_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("POCKETIL_KEY_ALIAS") ?: "pocketil"
-                keyPassword = System.getenv("POCKETIL_KEY_PASSWORD")
+                storePassword = System.getenv("TRANSIT_TOOL_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("TRANSIT_TOOL_KEY_ALIAS")
+                keyPassword = System.getenv("TRANSIT_TOOL_KEY_PASSWORD")
             }
         }
     }
@@ -46,7 +46,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            val ksPath = System.getenv("POCKETIL_KEYSTORE")
+            val ksPath = System.getenv("TRANSIT_TOOL_KEYSTORE")
             signingConfig = if (!ksPath.isNullOrEmpty() && file(ksPath).exists())
                 signingConfigs.getByName("release") else null
         }
