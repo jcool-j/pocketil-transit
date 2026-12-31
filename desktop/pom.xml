@@ -25,6 +25,9 @@
   </dependencies>
 
   <build>
+    <resources>
+      <resource><directory>${project.basedir}/../shared/assets</directory></resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>org.codehaus.mojo</groupId>

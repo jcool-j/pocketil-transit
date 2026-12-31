@@ -15,6 +15,7 @@ android {
 
     sourceSets {
         getByName("main") {
+            assets.srcDir("../../shared/assets")
             java.srcDirs("src/main/java", "../../core/src")
         }
     }

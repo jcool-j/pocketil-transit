@@ -37,13 +37,13 @@ final class DesktopUi {
     }
     private static final boolean DARK = dark();
     static final Color SURFACE = new Color(DARK ? 0x1C252B : 0xFFFFFF);
-    static final Color MENU_SURFACE = new Color(DARK ? 0x1C252B : 0xF1F5F7);
+    static final Color MENU_SURFACE = new Color(DARK ? 0x27333A : 0xF1F5F7);
     static final Color TEXT_PRIMARY = new Color(DARK ? 0xE9F1F4 : 0x19282E);
     static final Color TEXT_SECONDARY = new Color(DARK ? 0xBBCBD1 : 0x4C5D63);
     static final Color HAIRLINE = new Color(DARK ? 0x414E55 : 0xDBE3E6);
     static final Color ACCENT = new Color(DARK ? 0x85DAE9 : 0x006273);
-    static final Color ON_ACCENT = new Color(DARK ? 0x85DAE9 : 0xFFFFFF);
-    static final Color ACCENT_SURFACE = new Color(DARK ? 0x1C252B : 0xC8EFF5);
+    static final Color ON_ACCENT = new Color(DARK ? 0x00363F : 0xFFFFFF);
+    static final Color ACCENT_SURFACE = new Color(DARK ? 0x104650 : 0xC8EFF5);
     static final Color DESTRUCTIVE = new Color(DARK ? 0xFFB4AB : 0xB3261E);
 
     final Font regular;
