@@ -31,6 +31,7 @@ jobs:
       - name: Show what was built
         run: ls -l desktop/target/*.jar
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: pocketil-transit-tool
           path: desktop/target/pocketil-transit-tool.jar
