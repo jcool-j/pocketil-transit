@@ -1,0 +1,67 @@
+name: Build walking graph
+
+# The pedestrian graph is the only part of the offline transit data that can be
+# published: it is derived from OpenStreetMap (ODbL). The ministry feed is never
+# built or hosted here - the apps fetch it from mot.gov.il and process it locally.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'graph/**'
+      - '.github/workflows/foot-graph.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download the OSM extract
+        run: |
+          set -euo pipefail
+          curl -fsSL --connect-timeout 30 --retry 5 --retry-delay 10 --retry-all-errors \
+            -o israel-and-palestine.osm.pbf \
+            https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf
+          size=$(stat -c%s israel-and-palestine.osm.pbf)
+          echo "extract: $size bytes"
+          [ "$size" -gt 50000000 ] || { echo "::error::extract is only $size bytes"; exit 1; }
+
+      - name: Build the pedestrian graph
+        env:
+          MAVEN_OPTS: -Xmx6g
+        run: |
+          set -euo pipefail
+          mvn -q -B -f graph/pom.xml compile exec:java \
+            -Dexec.mainClass=io.github.jcool_j.pocketil.routing.BuildFootGraph \
+            -Dexec.args="$PWD/israel-and-palestine.osm.pbf $PWD/dist/foot"
+          ls -la dist/foot
+
+      - name: Verify the graph files the app requires
+        run: |
+          set -euo pipefail
+          for f in nodes edges properties location_index geometry edgekv_keys edgekv_vals nodes_ch_foot shortcuts_foot; do
+            [ -s "dist/foot/$f" ] || { echo "::error::missing graph file $f"; exit 1; }
+          done
+
+      - name: Publish the graph
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          (cd dist/foot && zip -q -9 -r ../foot.zip .)
+          du -h dist/foot.zip
+          sha256sum dist/foot.zip | tee dist/foot.zip.sha256
+          gh release view foot-latest >/dev/null 2>&1 || \
+            gh release create foot-latest --title "Walking graph" \
+              --notes "OpenStreetMap pedestrian graph for PocketIL offline transit (ODbL)."
+          gh release upload foot-latest dist/foot.zip dist/foot.zip.sha256 --clobber
