@@ -184,16 +184,12 @@ public final class TransitPackDesktop {
         File footZip = new File(tmp, "foot.zip");
         status.status("מוריד את גרף ההליכה");
         fetch(FOOT, footZip, p -> { });
-        File unpacked = new File(tmp, "unpacked");
-        unzip(footZip, unpacked);
-        File foot = new File(unpacked, "foot");
-        if (!foot.isDirectory()) foot = unpacked;
-        if (!new File(foot, "nodes").isFile()) throw new IOException("foot graph missing from the download");
-
         if (!packDir.isDirectory() && !packDir.mkdirs()) throw new IOException("cannot create " + packDir);
         File footTarget = new File(packDir, "foot");
         if (footTarget.exists()) deleteTree(footTarget);
-        copyGraph(foot, footTarget);
+        // Only the graph files the pack carries, unpacked straight into the pack.
+        unzip(footZip, footTarget, GRAPH);
+        if (!new File(footTarget, "nodes").isFile()) throw new IOException("foot graph missing from the download");
         File timetable = new File(packDir, "timetable.sqlite");
         if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace " + timetable);
 
@@ -255,66 +251,64 @@ public final class TransitPackDesktop {
         out.closeEntry();
     }
 
+    /** Downloads to a temporary name and only then takes the target's place, so an
+     * interrupted download cannot leave a file that looks complete. */
     static void fetch(String url, File target, Consumer<Integer> percent) throws IOException {
+        File part = new File(target.getPath() + ".part");
         HttpURLConnection c = (HttpURLConnection) URI.create(url).toURL().openConnection();
         c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "pocketil-transit-tool");
         c.setConnectTimeout(30_000);
         c.setReadTimeout(60_000);
-        int code = c.getResponseCode();
-        if (code != 200) throw new IOException("HTTP " + code + " for " + url);
-        long total = c.getContentLengthLong();
-        try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(target)) {
-            byte[] buffer = new byte[256 * 1024];
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code + " for " + url);
+            long total = c.getContentLengthLong();
             long done = 0;
-            int last = -1;
-            int n;
-            while ((n = in.read(buffer)) > 0) {
-                out.write(buffer, 0, n);
-                done += n;
-                if (total > 0) {
-                    int p = (int) (done * 100 / total);
-                    if (p != last) { last = p; percent.accept(p); }
+            try (InputStream in = c.getInputStream();
+                 FileOutputStream out = new FileOutputStream(part)) {
+                byte[] buffer = new byte[256 * 1024];
+                int last = -1;
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                    done += n;
+                    if (total > 0) {
+                        int p = (int) (done * 100 / total);
+                        if (p != last) { last = p; percent.accept(p); }
+                    }
                 }
             }
+            if (total > 0 && done != total) {
+                throw new IOException("the download stopped after " + done + " of " + total + " bytes");
+            }
+            if (target.exists() && !target.delete()) throw new IOException("cannot replace " + target);
+            if (!part.renameTo(target)) throw new IOException("cannot finish " + target);
+        } finally {
+            if (part.exists()) part.delete();
         }
     }
 
-    static void unzip(File zip, File dir) throws IOException {
+    /** Unpacks the wanted entries of a zip, by their plain name, into {@code dir}. */
+    static void unzip(File zip, File dir, java.util.Set<String> wanted) throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
         try (ZipInputStream in = new ZipInputStream(new java.io.FileInputStream(zip))) {
             ZipEntry entry;
             while ((entry = in.getNextEntry()) != null) {
-                File out = new File(dir, entry.getName());
-                if (entry.isDirectory()) {
-                    if (!out.isDirectory() && !out.mkdirs()) throw new IOException("cannot create " + out);
-                    continue;
-                }
-                File parent = out.getParentFile();
-                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                    throw new IOException("cannot create " + parent);
-                }
-                Files.copy(in, out.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                String name = entry.getName();
+                int slash = name.lastIndexOf('/');
+                if (slash >= 0) name = name.substring(slash + 1);
+                if (entry.isDirectory() || !wanted.contains(name)) continue;
+                Files.copy(in, new File(dir, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }
 
     /** The pack carries only the graph files the reader expects; the release zip
-     * also ships a human-readable properties.txt that must not be copied. */
+     * also ships a human-readable properties.txt that must not be unpacked. */
     private static final java.util.Set<String> GRAPH = java.util.Set.of(
             "nodes", "edges", "properties", "location_index", "geometry",
             "edgekv_keys", "edgekv_vals", "nodes_ch_foot", "shortcuts_foot", "turn_costs");
-
-    static void copyGraph(File from, File to) throws IOException {
-        if (!to.isDirectory() && !to.mkdirs()) throw new IOException("cannot create " + to);
-        File[] children = from.listFiles();
-        if (children == null) throw new IOException("cannot list " + from);
-        for (File child : children) {
-            if (!child.isFile() || !GRAPH.contains(child.getName())) continue;
-            Files.copy(child.toPath(), new File(to, child.getName()).toPath(),
-                    StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
 
     static void copyTree(File from, File to) throws IOException {
         if (!to.isDirectory() && !to.mkdirs()) throw new IOException("cannot create " + to);
