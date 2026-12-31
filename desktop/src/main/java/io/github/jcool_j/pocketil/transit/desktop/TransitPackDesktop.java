@@ -65,7 +65,13 @@ public final class TransitPackDesktop {
     public static void main(String[] args) throws Exception {
         if (args.length >= 2 && "--cli".equals(args[0])) {
             File out = new File(args[1]);
-            System.out.println(run(out, s -> System.out.println("[status] " + s)));
+            File feed = null;
+            File foot = null;
+            for (int i = 2; i + 1 < args.length; i += 2) {
+                if ("--feed".equals(args[i])) feed = new File(args[i + 1]);
+                else if ("--foot".equals(args[i])) foot = new File(args[i + 1]);
+            }
+            System.out.println(run(out, s -> System.out.println("[status] " + s), feed, foot));
             return;
         }
         if (args.length >= 2 && "--screenshot".equals(args[0])) {
@@ -177,13 +183,25 @@ public final class TransitPackDesktop {
 
     /** Downloads the feed and builds a sealed pack in {@code packDir}. */
     static String run(File packDir, TransitPackBuilder.Progress status) throws Exception {
+        return run(packDir, status, null, null);
+    }
+
+    /** The same, with the feed and the walking graph already on disk: a slow line
+     * or an unreachable ministry host must not stop a build the user has the files
+     * for, and CI has to be able to build from a file it fetched itself. */
+    static String run(File packDir, TransitPackBuilder.Progress status, File localFeed, File localFoot)
+            throws Exception {
         File tmp = Files.createTempDirectory("pocketil-transit").toFile();
-        File zip = new File(tmp, "israel-public-transportation.zip");
-        status.status("מוריד את נתוני משרד התחבורה");
-        fetch(FEED, zip, p -> { });
-        File footZip = new File(tmp, "foot.zip");
-        status.status("מוריד את גרף ההליכה");
-        fetch(FOOT, footZip, p -> { });
+        File zip = localFeed != null ? localFeed : new File(tmp, "israel-public-transportation.zip");
+        if (localFeed == null) {
+            status.status("מוריד את נתוני משרד התחבורה");
+            fetch(FEED, zip, p -> { });
+        }
+        File footZip = localFoot != null ? localFoot : new File(tmp, "foot.zip");
+        if (localFoot == null) {
+            status.status("מוריד את גרף ההליכה");
+            fetch(FOOT, footZip, p -> { });
+        }
         if (!packDir.isDirectory() && !packDir.mkdirs()) throw new IOException("cannot create " + packDir);
         File footTarget = new File(packDir, "foot");
         if (footTarget.exists()) deleteTree(footTarget);
