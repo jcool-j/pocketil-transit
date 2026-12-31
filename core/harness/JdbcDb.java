@@ -23,6 +23,20 @@ public final class JdbcDb implements TransitPackBuilder.Db {
         return new JdbcStmt(c.prepareStatement(sql));
     }
 
+    public TransitPackBuilder.Rows query(String sql) throws Exception {
+        final Statement s = c.createStatement();
+        final ResultSet rs = s.executeQuery(sql);
+        return new TransitPackBuilder.Rows() {
+            public boolean next() throws Exception { return rs.next(); }
+            public double getDouble(int column) throws Exception { return rs.getDouble(column); }
+            public long getLong(int column) throws Exception { return rs.getLong(column); }
+            public void close() throws Exception {
+                rs.close();
+                s.close();
+            }
+        };
+    }
+
     public void begin() {
     }
 
