@@ -13,6 +13,8 @@ import io.github.jcool_j.pocketil.transit.build.AndroidDb;
 import io.github.jcool_j.pocketil.transit.build.TransferBinder;
 import io.github.jcool_j.pocketil.transit.build.TransitPackBuilder;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -24,7 +26,6 @@ import java.net.URL;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
-import java.util.zip.ZipOutputStream;
 
 /** Downloads the ministry feed and the walking graph, builds the pack on the
  * device and turns it into a zip that PocketIL imports. */
@@ -59,74 +60,91 @@ final class PackWork {
         if (new File(pack, "timetable.sqlite").isFile() && !info.isFile()) {
             deleteTree(pack);
         }
-        if (!new File(pack, "timetable.sqlite").isFile()) {
-            if (!footZip.isFile()) {
-                status.update("מוריד את גרף ההליכה (כ-64MB)");
-                download(FOOT, footZip);
-            }
-            File graph = new File(work, "graph");
-            if (!new File(graph, "nodes").isFile()) {
-                if (graph.isDirectory()) deleteTree(graph);
-                unzip(footZip, graph);
-                File nested = new File(graph, "foot");
-                if (nested.isDirectory()) graph = nested;
-            }
-            File footDir = new File(pack, "foot");
-            if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
-            File[] files = graph.listFiles();
-            if (files == null) throw new IOException("cannot list the walking graph");
-            for (File f : files) {
-                if (f.isFile() && GRAPH.contains(f.getName())) copy(f, new File(footDir, f.getName()));
-            }
+        // An earlier version unpacked the graph next to the pack and left it there.
+        deleteTree(new File(work, "graph"));
 
-            if (!feed.isFile()) {
-                status.update("מוריד את נתוני משרד התחבורה (כ-150MB)");
-                download(FEED, feed);
-            }
-            status.update("בונה את לוח הזמנים, המחירים והגיאומטריה");
-            File timetable = new File(pack, "timetable.sqlite");
-            if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace the timetable");
-            SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(timetable, null);
-            TransitPackBuilder.Pack result;
+        // build.txt is written only once a build finished, so it - not the timetable -
+        // is what says a pack can be reused. A run that died half way used to leave a
+        // timetable behind that every later attempt then trusted, and the app could
+        // never finish a build again without its data being cleared.
+        if (!info.isFile()) {
+            deleteTree(pack);
+            info.delete();
             try {
-                AndroidDb adapter = new AndroidDb(db);
-                db.beginTransaction();
-                try {
-                    result = TransitPackBuilder.build(feed, adapter, pack, status::update);
-                    db.setTransactionSuccessful();
-                } finally {
-                    db.endTransaction();
-                }
-                // The ministry feed has no transfers.txt: link the stops that are a
-                // short walk apart, or no journey can change line.
-                TransferBinder.bind(adapter, status::update);
-            } finally {
-                db.close();
+                buildPack(pack, footZip, feed, info, status);
+            } catch (Throwable failure) {
+                deleteTree(pack);
+                info.delete();
+                throw failure;
             }
-            java.nio.file.Files.write(info.toPath(),
-                    (result.firstDay + " " + result.lastDay + " " + result.stops)
-                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         }
         feed.delete();
 
+        String[] parts = new String(java.nio.file.Files.readAllBytes(info.toPath()),
+                java.nio.charset.StandardCharsets.US_ASCII).trim().split(" ");
+        if (parts.length != 3) throw new IOException("the build record is missing");
         // Android leaves a journal next to the database; the pack format has no
         // room for it and would reject the directory.
         for (String sidecar : new String[]{"-journal", "-wal", "-shm"}) {
             new File(pack, "timetable.sqlite" + sidecar).delete();
         }
-        String[] parts = info.isFile() ? new String(java.nio.file.Files.readAllBytes(info.toPath()),
-                java.nio.charset.StandardCharsets.US_ASCII).trim().split(" ") : new String[0];
-        if (parts.length != 3) throw new IOException("the build record is missing");
-        status.update("חותם את החבילה");
-        TransitPackBuilder.seal(pack, parts[0], parts[1], Long.parseLong(parts[2]));
 
         File zip = new File(work, "pocketil-transit-pack.zip");
-        status.update("אורז לקובץ אחד לייבוא");
-        if (zip.exists()) zip.delete();
-        zipFolder(pack, zip);
+        status.update("חותם את החבילה ואורז אותה לקובץ אחד");
+        if (zip.exists() && !zip.delete()) throw new IOException("cannot replace " + zip);
+        // Sealed and packed in one pass: the pack used to be read once to hash it and
+        // again to zip it. Level 1 because the zip is imported straight away and the
+        // slow deflate of the 126MB walking graph costs more time than it saves bytes.
+        TransitPackBuilder.sealAndZip(pack, zip, parts[0], parts[1], Long.parseLong(parts[2]), 1);
         info.delete();
         deleteTree(pack);
         return zip;
+    }
+
+    private static void buildPack(File pack, File footZip, File feed, File info, Status status)
+            throws Exception {
+        File footDir = new File(pack, "foot");
+        if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
+        if (!new File(footDir, "nodes").isFile()) {
+            if (!footZip.isFile()) {
+                status.update("מוריד את גרף ההליכה (כ-64MB)");
+                download(FOOT, footZip);
+            }
+            // Unpacked straight into the pack. Unpacking into a second folder and then
+            // copying the graph across wrote and read 126MB twice on the phone.
+            status.update("פותח את גרף ההליכה");
+            unzip(footZip, pack, GRAPH);
+        }
+
+        if (!feed.isFile()) {
+            status.update("מוריד את נתוני משרד התחבורה (כ-150MB)");
+            download(FEED, feed);
+        }
+        status.update("בונה את לוח הזמנים, המחירים והגיאומטריה");
+        File timetable = new File(pack, "timetable.sqlite");
+        if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace the timetable");
+        SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(timetable, null);
+        TransitPackBuilder.Pack result;
+        try {
+            AndroidDb adapter = new AndroidDb(db);
+            db.beginTransaction();
+            try {
+                result = TransitPackBuilder.build(feed, adapter, pack, status::update);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            // The ministry feed has no transfers.txt: link the stops that are a
+            // short walk apart, or no journey can change line.
+            TransferBinder.bind(adapter, status::update);
+        } finally {
+            db.close();
+        }
+        // The feed has been read; it does not stay on the phone for a retry.
+        feed.delete();
+        java.nio.file.Files.write(info.toPath(),
+                (result.firstDay + " " + result.lastDay + " " + result.stops)
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     }
 
     /** Copies the finished zip into the phone's Downloads folder. */
@@ -150,60 +168,53 @@ final class PackWork {
         return "הקובץ נשמר ב-" + target;
     }
 
+    /** Downloads to a temporary name and only then takes the target's place, so a
+     * connection that drops half way cannot leave a file that looks finished. */
     static void download(String url, File target) throws IOException {
+        File part = new File(target.getPath() + ".part");
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "pocketil-transit-tool");
         c.setConnectTimeout(30_000);
         c.setReadTimeout(60_000);
-        int code = c.getResponseCode();
-        if (code != 200) throw new IOException("HTTP " + code + " עבור " + url);
-        try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(target)) {
-            copy(in, out);
-        }
-    }
-
-    static void unzip(File zip, File dir) throws IOException {
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
-        try (ZipInputStream in = new ZipInputStream(new FileInputStream(zip))) {
-            ZipEntry entry;
-            while ((entry = in.getNextEntry()) != null) {
-                File out = new File(dir, entry.getName());
-                if (entry.isDirectory()) {
-                    if (!out.isDirectory() && !out.mkdirs()) throw new IOException("cannot create " + out);
-                } else {
-                    File parent = out.getParentFile();
-                    if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                        throw new IOException("cannot create " + parent);
-                    }
-                    try (OutputStream o = new FileOutputStream(out)) {
-                        copy(in, o);
-                    }
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code + " עבור " + url);
+            long total = c.getContentLengthLong();
+            long done = 0;
+            try (InputStream in = new BufferedInputStream(c.getInputStream(), 1 << 16);
+                 OutputStream out = new BufferedOutputStream(new FileOutputStream(part), 1 << 16)) {
+                byte[] buffer = new byte[256 * 1024];
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                    done += n;
                 }
             }
+            if (total > 0 && done != total) {
+                throw new IOException("ההורדה נקטעה: " + done + " מתוך " + total + " בייט");
+            }
+            if (target.exists() && !target.delete()) throw new IOException("cannot replace " + target);
+            if (!part.renameTo(target)) throw new IOException("cannot finish " + target);
+        } finally {
+            if (part.exists()) part.delete();
         }
     }
 
-    static void zipFolder(File dir, File zip) throws IOException {
-        try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
-            zipInto(dir, "", out);
-        }
-    }
-
-    private static void zipInto(File dir, String prefix, ZipOutputStream out) throws IOException {
-        File[] children = dir.listFiles();
-        if (children == null) throw new IOException("cannot list " + dir);
-        java.util.Arrays.sort(children, java.util.Comparator.comparing(File::getName));
-        for (File child : children) {
-            String name = prefix + child.getName();
-            if (child.isDirectory()) {
-                zipInto(child, name + "/", out);
-            } else {
-                out.putNextEntry(new ZipEntry(name));
-                try (InputStream in = new FileInputStream(child)) {
-                    copy(in, out);
+    /** Unpacks the wanted files of a zip, by their plain name, into {@code pack/foot}. */
+    static void unzip(File zip, File pack, Set<String> wanted) throws IOException {
+        File footDir = new File(pack, "foot");
+        if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
+        try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(new FileInputStream(zip), 1 << 16))) {
+            ZipEntry entry;
+            while ((entry = in.getNextEntry()) != null) {
+                String name = entry.getName();
+                int slash = name.lastIndexOf('/');
+                if (slash >= 0) name = name.substring(slash + 1);
+                if (entry.isDirectory() || !wanted.contains(name)) continue;
+                try (OutputStream o = new BufferedOutputStream(new FileOutputStream(new File(footDir, name)), 1 << 16)) {
+                    copy(in, o);
                 }
-                out.closeEntry();
             }
         }
     }
