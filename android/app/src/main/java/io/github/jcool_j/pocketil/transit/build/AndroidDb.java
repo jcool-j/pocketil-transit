@@ -30,6 +30,16 @@ public final class AndroidDb implements TransitPackBuilder.Db {
         };
     }
 
+    public TransitPackBuilder.Rows query(String sql) {
+        final Cursor cursor = db.rawQuery(sql, null);
+        return new TransitPackBuilder.Rows() {
+            public boolean next() { return cursor.moveToNext(); }
+            public double getDouble(int column) { return cursor.getDouble(column); }
+            public long getLong(int column) { return cursor.getLong(column); }
+            public void close() { cursor.close(); }
+        };
+    }
+
     public void begin() { db.beginTransaction(); }
     public void markSuccess() { db.setTransactionSuccessful(); }
     public void commit() { db.endTransaction(); }
