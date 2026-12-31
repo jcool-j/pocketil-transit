@@ -1,9 +1,11 @@
 package io.github.jcool_j.pocketil.transit.build;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
 import java.io.IOException;
@@ -20,6 +22,7 @@ import java.util.Locale;
 import java.util.TimeZone;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Builds the PocketIL transit pack timetable (timetable.sqlite, schema 3) from the official GTFS zip.
@@ -133,8 +136,15 @@ public final class TransitPackBuilder {
             });
             String[][] stops = stopRows.toArray(new String[0][]);
             Arrays.sort(stops, (a, b) -> a[0].compareTo(b[0]));
-            HashMap<String, Integer> stopDense = new HashMap<>(stops.length * 2);
-            for (int i = 0; i < stops.length; i++) stopDense.put(stops[i][0], i);
+            // A stop id is looked up once per stop_times row - over eleven million times on
+            // the real feed. Keying the table by the bytes in the line keeps a String per row
+            // out of the hot loop, which was most of what the build allocated on a phone.
+            IntTable stopIds = new IntTable(1 << 16);
+            int[] internedOfStop = new int[stops.length];
+            for (int i = 0; i < stops.length; i++) internedOfStop[i] = stopIds.intern(stops[i][0]);
+            int[] denseOfInternedStop = new int[stopIds.count];
+            Arrays.fill(denseOfInternedStop, -1);
+            for (int i = 0; i < stops.length; i++) denseOfInternedStop[internedOfStop[i]] = i;
             r.stops = stops.length;
 
             List<String[]> routeRows = new ArrayList<>();
@@ -239,26 +249,32 @@ public final class TransitPackBuilder {
             pairs.addAll(added);
 
             // ---- trips (columns: route_id, service_id, trip_id, headsign, direction_id, shape_id, ...)
+            // Trip metadata is kept as dense ints, one id per distinct route, service and
+            // direction, and the trip id itself stays in tripIds' own byte pool. A 300k-trip
+            // feed then costs a few megabytes instead of three Strings per trip.
             IntTable tripIds = new IntTable(1 << 20);
-            final ArrayList<String> tripSource = new ArrayList<>();
-            final ArrayList<String> tripRoute = new ArrayList<>();
-            final ArrayList<String> tripService = new ArrayList<>();
-            final ArrayList<Integer> tripShape = new ArrayList<>();
-            final ArrayList<String> tripDirection = new ArrayList<>();
+            IntTable routeIds = new IntTable(1 << 11);
+            IntTable serviceKeyIds = new IntTable(1 << 6);
+            IntTable directionIds = new IntTable(1 << 3);
+            final Ints tripRoute = new Ints(1 << 12);
+            final Ints tripService = new Ints(1 << 12);
+            final Ints tripShape = new Ints(1 << 12);
+            final Ints tripDirection = new Ints(1 << 12);
             readCsv(zf, "trips.txt", (row, header) -> {
                 String tripId = at(row, header, "trip_id");
                 String routeId = at(row, header, "route_id");
                 String serviceId = at(row, header, "service_id");
                 if (tripId == null || tripId.isEmpty() || routeId == null || serviceId == null) return;
                 if (tripIds.lookup(tripId) >= 0) return;
-                tripIds.intern(tripId);
-                tripSource.add(tripId);
-                tripRoute.add(routeId);
-                tripService.add(serviceId);
+                int tid = tripIds.intern(tripId);
+                // The four lists are addressed by the trip's dense id, so they must stay aligned.
+                if (tid != tripRoute.n) return;
+                tripRoute.add(routeIds.intern(routeId));
+                tripService.add(serviceKeyIds.intern(serviceId));
                 String shape = at(row, header, "shape_id");
                 tripShape.add(shape == null || shape.isEmpty() ? -1 : shapeIdx.getOrDefault(shape, -1));
                 String dir = at(row, header, "direction_id");
-                tripDirection.add(dir == null ? "" : dir);
+                tripDirection.add(directionIds.intern(dir == null ? "" : dir));
             });
             r.smallSec = secs(t);
 
@@ -410,7 +426,8 @@ public final class TransitPackBuilder {
                 if (tid != s.tid) {
                     if (s.tid >= 0) {
                         flush(s, patterns, insPattern, insTrip, tripsWritten, stopRowCount, r,
-                                tripSource, tripRoute, tripService, tripShape, tripDirection);
+                                tripIds, routeIds, serviceKeyIds, tripRoute, tripService, tripShape,
+                                directionIds, tripDirection);
                     }
                     s.reset(tid);
                 }
@@ -426,7 +443,8 @@ public final class TransitPackBuilder {
                     r.badTime++;
                     return;
                 }
-                int stop = lookupStop(stopDense, b, stF[cStop * 2], stF[cStop * 2 + 1] - stF[cStop * 2]);
+                int internedStop = stopIds.lookup(b, stF[cStop * 2], stF[cStop * 2 + 1] - stF[cStop * 2]);
+                int stop = internedStop < 0 ? -1 : denseOfInternedStop[internedStop];
                 if (stop < 0) {
                     s.poisoned = true;
                     r.badStop++;
@@ -470,7 +488,8 @@ public final class TransitPackBuilder {
             });
             if (s.tid >= 0) {
                 flush(s, patterns, insPattern, insTrip, tripsWritten, stopRowCount, r,
-                        tripSource, tripRoute, tripService, tripShape, tripDirection);
+                        tripIds, routeIds, serviceKeyIds, tripRoute, tripService, tripShape,
+                        directionIds, tripDirection);
             }
             db.markSuccess();
             db.commit();
@@ -488,6 +507,10 @@ public final class TransitPackBuilder {
             db.markSuccess();
             db.commit();
             r.integrity = db.integrityCheck();
+            // A pack is only worth sealing if SQLite itself says the file is sound.
+            if (!"ok".equals(r.integrity)) {
+                throw new IOException("the timetable failed its integrity check: " + r.integrity);
+            }
             r.indexSec = secs(t);
             r.dbBytes = -1;
         }
@@ -497,9 +520,9 @@ public final class TransitPackBuilder {
 
     private static void flush(TripState s, PatternTable patterns, Stmt insPattern, Stmt insTrip,
                               long[] tripsWritten, long[] stopRows, Pack r,
-                              ArrayList<String> tripSource, ArrayList<String> tripRoute,
-                              ArrayList<String> tripService, ArrayList<Integer> tripShape,
-                              ArrayList<String> tripDirection) throws Exception {
+                              IntTable tripIds, IntTable routeIds, IntTable serviceKeyIds, Ints tripRoute,
+                              Ints tripService, Ints tripShape, IntTable directionIds,
+                              Ints tripDirection) throws Exception {
         if (s.tid < 0) return;
         if (s.poisoned) {
             r.quarantined++;
@@ -510,8 +533,8 @@ public final class TransitPackBuilder {
             if (count > 0) r.tooShort++;
             return;
         }
-        String route = tripRoute.get(s.tid);
-        String dir = tripDirection.get(s.tid);
+        String route = routeIds.get(tripRoute.get(s.tid));
+        String dir = directionIds.get(tripDirection.get(s.tid));
         int[] stopIds = Arrays.copyOf(s.stopBuf, count);
         byte[] flags = Arrays.copyOf(s.flagBuf, count);
         int pid = patterns.intern(route, dir, stopIds, flags);
@@ -533,8 +556,8 @@ public final class TransitPackBuilder {
         }
         insTrip.clear();
         insTrip.bindLong(1, tripsWritten[0]);
-        insTrip.bindString(2, tripSource.get(s.tid));
-        insTrip.bindString(3, tripService.get(s.tid));
+        insTrip.bindString(2, tripIds.get(s.tid));
+        insTrip.bindString(3, serviceKeyIds.get(tripService.get(s.tid)));
         insTrip.bindString(4, route);
         int shape = tripShape.get(s.tid);
         if (shape < 0) insTrip.bindNull(5);
@@ -716,12 +739,6 @@ public final class TransitPackBuilder {
         return v;
     }
 
-    private static int lookupStop(HashMap<String, Integer> map, byte[] b, int from, int len) {
-        if (len <= 0) return -1;
-        Integer v = map.get(new String(b, from, len, StandardCharsets.UTF_8));
-        return v == null ? -1 : v;
-    }
-
     static long ymd(String s) {
         if (s == null || s.length() != 8) return -1;
         try {
@@ -787,6 +804,11 @@ public final class TransitPackBuilder {
         int lookup(String s) {
             byte[] b = s.getBytes(StandardCharsets.UTF_8);
             return lookup(b, 0, b.length);
+        }
+
+        /** The id's bytes back as a String, allocated only when it is written out. */
+        String get(int id) {
+            return new String(pool, start[id], len[id], StandardCharsets.UTF_8);
         }
 
         int intern(String s) {
@@ -928,13 +950,47 @@ public final class TransitPackBuilder {
         return n;
     }
 
+    /**
+     * A shape point is two numbers and there are millions of them, so the digits are
+     * read where they are instead of building a String per number. Coordinates are
+     * quantized to microdegrees straight after, so the last bit of the double is
+     * irrelevant here; the value is still within one ulp of the decimal.
+     */
     private static double parseDouble(byte[] b, int from, int to) throws IOException {
         if (to <= from) throw new IOException("missing number");
-        try {
-            return Double.parseDouble(new String(b, from, to - from, StandardCharsets.US_ASCII));
-        } catch (NumberFormatException e) {
-            throw new IOException("invalid number");
+        int i = from;
+        boolean negative = false;
+        if (b[i] == '-' || b[i] == '+') {
+            negative = b[i] == '-';
+            i++;
         }
+        long whole = 0;
+        int wholeDigits = 0;
+        while (i < to && b[i] != '.') {
+            int c = b[i] - '0';
+            if (c < 0 || c > 9) throw new IOException("invalid number");
+            whole = whole * 10 + c;
+            if (++wholeDigits > 15) throw new IOException("invalid number");
+            i++;
+        }
+        long fraction = 0;
+        long scale = 1;
+        if (i < to && b[i] == '.') {
+            i++;
+            int fractionDigits = 0;
+            while (i < to) {
+                int c = b[i] - '0';
+                if (c < 0 || c > 9) throw new IOException("invalid number");
+                fraction = fraction * 10 + c;
+                scale *= 10;
+                if (++fractionDigits > 12) throw new IOException("invalid number");
+                i++;
+            }
+            if (fractionDigits == 0) throw new IOException("invalid number");
+        }
+        if (wholeDigits == 0 && scale == 1) throw new IOException("invalid number");
+        double value = whole + (double) fraction / scale;
+        return negative ? -value : value;
     }
 
     // ------------------------------------------------------------ geometry.bin (PIGM v1)
@@ -1268,6 +1324,70 @@ public final class TransitPackBuilder {
 
     /** Seals an assembled pack directory and returns the manifest's SHA-256. */
     public static String seal(File folder, String firstDay, String lastDay, long stops) throws Exception {
+        ArrayList<String> paths = packPaths(folder);
+        StringBuilder text = manifestHeader(firstDay, lastDay, stops);
+        for (String path : paths) {
+            File f = new File(folder, path);
+            if (!f.isFile()) throw new IOException("not a regular pack file");
+            text.append("file ").append(path).append(' ').append(f.length())
+                    .append(' ').append(sha256(f)).append('\n');
+        }
+        byte[] data = text.toString().getBytes(StandardCharsets.US_ASCII);
+        File temp = new File(folder.getParentFile(), MANIFEST + ".tmp");
+        try (FileOutputStream o = new FileOutputStream(temp)) {
+            o.write(data);
+            o.getFD().sync();
+        }
+        File target = new File(folder, MANIFEST);
+        if (target.exists()) throw new IOException("manifest already present");
+        if (!temp.renameTo(target)) throw new IOException("cannot place manifest");
+        return sha256(target);
+    }
+
+    /**
+     * Seals the pack straight into the zip that PocketIL imports: each file is hashed
+     * while it is written, so the pack is read once instead of twice (seal, then zip).
+     * On a phone that is 209MB of reading that no longer happens. The manifest is the
+     * last entry; the importer looks entries up by name and does not care about order.
+     *
+     * @return the manifest's SHA-256, the same value {@link #seal} would return.
+     */
+    public static String sealAndZip(File folder, File zip, String firstDay, String lastDay, long stops,
+                                    int level) throws Exception {
+        ArrayList<String> paths = packPaths(folder);
+        StringBuilder text = manifestHeader(firstDay, lastDay, stops);
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        byte[] buffer = new byte[128 * 1024];
+        try (ZipOutputStream out = new ZipOutputStream(
+                new BufferedOutputStream(new FileOutputStream(zip), 128 * 1024))) {
+            out.setLevel(level);
+            for (String path : paths) {
+                File f = new File(folder, path);
+                if (!f.isFile()) throw new IOException("not a regular pack file");
+                digest.reset();
+                out.putNextEntry(new ZipEntry(path));
+                try (InputStream in = new FileInputStream(f)) {
+                    int n;
+                    while ((n = in.read(buffer)) > 0) {
+                        digest.update(buffer, 0, n);
+                        out.write(buffer, 0, n);
+                    }
+                }
+                out.closeEntry();
+                text.append("file ").append(path).append(' ').append(f.length())
+                        .append(' ').append(hex(digest.digest())).append('\n');
+            }
+            byte[] manifest = text.toString().getBytes(StandardCharsets.US_ASCII);
+            out.putNextEntry(new ZipEntry(MANIFEST));
+            out.write(manifest);
+            out.closeEntry();
+            digest.reset();
+            return hex(digest.digest(manifest));
+        }
+    }
+
+    /** The pack's own files, in manifest order, after checking that nothing else is there. */
+    private static ArrayList<String> packPaths(File folder) throws IOException {
         HashSet<String> names = new HashSet<>();
         File[] children = folder.listFiles();
         if (children == null) throw new IOException("cannot list pack directory");
@@ -1293,27 +1413,22 @@ public final class TransitPackBuilder {
         for (String name : ROOT_FILES) paths.add(name);
         for (String name : graph) paths.add("foot/" + name);
         java.util.Collections.sort(paths);
+        return paths;
+    }
+
+    private static StringBuilder manifestHeader(String firstDay, String lastDay, long stops) {
         StringBuilder text = new StringBuilder();
         text.append("PocketIL-Transit-Pack 1\n");
         text.append("timetable-schema 3\n");
         text.append("coverage ").append(firstDay).append(' ').append(lastDay).append('\n');
         text.append("stops ").append(stops).append('\n');
-        for (String path : paths) {
-            File f = new File(folder, path);
-            if (!f.isFile()) throw new IOException("not a regular pack file");
-            text.append("file ").append(path).append(' ').append(f.length())
-                    .append(' ').append(sha256(f)).append('\n');
-        }
-        byte[] data = text.toString().getBytes(StandardCharsets.US_ASCII);
-        File temp = new File(folder.getParentFile(), MANIFEST + ".tmp");
-        try (FileOutputStream o = new FileOutputStream(temp)) {
-            o.write(data);
-            o.getFD().sync();
-        }
-        File target = new File(folder, MANIFEST);
-        if (target.exists()) throw new IOException("manifest already present");
-        if (!temp.renameTo(target)) throw new IOException("cannot place manifest");
-        return sha256(target);
+        return text;
+    }
+
+    static String hex(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) out.append(Character.forDigit((b >>> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        return out.toString();
     }
 
     public static String sha256(File file) throws Exception {
@@ -1323,8 +1438,6 @@ public final class TransitPackBuilder {
             int n;
             while ((n = in.read(buffer)) > 0) md.update(buffer, 0, n);
         }
-        StringBuilder out = new StringBuilder(64);
-        for (byte b : md.digest()) out.append(String.format(Locale.US, "%02x", b));
-        return out.toString();
+        return hex(md.digest());
     }
 }
