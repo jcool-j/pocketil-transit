@@ -1,6 +1,7 @@
 package io.github.jcool_j.pocketil.transit.desktop;
 
 import io.github.jcool_j.pocketil.transit.build.JdbcDb;
+import io.github.jcool_j.pocketil.transit.build.TransferBinder;
 import io.github.jcool_j.pocketil.transit.build.TransitPackBuilder;
 
 import java.awt.BorderLayout;
@@ -50,11 +51,13 @@ public final class TransitPackDesktop {
     static final String FEED = "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip";
     static final String FOOT = "https://github.com/jcool-j/pocketil-transit/releases/download/foot-latest/foot.zip";
 
-    private final JTextArea log = new JTextArea(18, 64);
-    private final JLabel state = new JLabel("מוכן");
-    private final JButton download = new JButton("1. הורדת נתוני משרד התחבורה");
-    private final JButton build = new JButton("2. בניית חבילת הניווט");
-    private final JButton open = new JButton("3. פתיחת התיקייה לייבוא");
+    private final DesktopUi ui = new DesktopUi();
+    private final JLabel state = ui.body("מוכן", DesktopUi.TEXT_PRIMARY, 15f);
+    private final DesktopUi.LogCard log = new DesktopUi.LogCard(ui.font(ui.regular, 13f));
+    private final DesktopUi.Pill download = new DesktopUi.Pill("הורדה ובנייה",
+            ui.font(ui.bold, 17f), true, DesktopUi.Glyph.DOWNLOAD);
+    private final DesktopUi.Pill open = new DesktopUi.Pill("פתיחת החבילה",
+            ui.font(ui.bold, 17f), false, DesktopUi.Glyph.FOLDER);
     private File work;
     private volatile boolean busy;
 
@@ -64,6 +67,10 @@ public final class TransitPackDesktop {
             System.out.println(run(out, s -> System.out.println("[status] " + s)));
             return;
         }
+        if (args.length >= 2 && "--screenshot".equals(args[0])) {
+            new TransitPackDesktop().screenshot(new File(args[1]));
+            return;
+        }
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         SwingUtilities.invokeLater(() -> new TransitPackDesktop().show());
     }
@@ -71,73 +78,68 @@ public final class TransitPackDesktop {
     private void show() {
         JFrame frame = new JFrame("PocketIL · בונה חבילת הניווט בתחבורה ציבורית");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.applyComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
+        frame.setContentPane(screen());
+        frame.setSize(560, 760);
+        frame.setMinimumSize(new Dimension(480, 620));
+        frame.setLocationRelativeTo(null);
+        frame.setVisible(true);
+    }
 
-        JPanel buttons = new JPanel();
-        buttons.setLayout(new BoxLayout(buttons, BoxLayout.Y_AXIS));
-        buttons.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        for (JButton b : new JButton[]{download, build, open}) {
-            b.setAlignmentX(JButton.CENTER_ALIGNMENT);
-            b.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
-            b.setFont(b.getFont().deriveFont(Font.PLAIN, 15f));
-            buttons.add(b);
-            buttons.add(javax.swing.Box.createVerticalStrut(8));
-        }
-
-        log.setEditable(false);
-        log.setComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
-        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-
-        JPanel top = new JPanel(new BorderLayout());
-        top.add(buttons, BorderLayout.NORTH);
-        top.add(state, BorderLayout.SOUTH);
-        state.setBorder(BorderFactory.createEmptyBorder(4, 12, 10, 12));
-
-        frame.add(top, BorderLayout.NORTH);
-        frame.add(new JScrollPane(log), BorderLayout.CENTER);
-
+    /** The whole screen, built the same way the window and the screenshot use it. */
+    private JPanel screen() {
         download.addActionListener(e -> runAsync(() -> {
             work = Files.createTempDirectory("pocketil-transit").toFile();
-            File zip = new File(work, "israel-public-transportation.zip");
-            say("מוריד את נתוני משרד התחבורה (כ-150MB)...");
-            fetch(FEED, zip, p -> state.setText("הורדה: " + p + "%"));
-            say("נשמר: " + zip + " (" + zip.length() + " בייט)");
-            File footZip = new File(work, "foot.zip");
-            say("מוריד את גרף ההליכה...");
-            fetch(FOOT, footZip, p -> state.setText("גרף הליכה: " + p + "%"));
-            File unpacked = new File(work, "foot-unpacked");
-            unzip(footZip, unpacked);
-            File foot = new File(unpacked, "foot");
-            if (!foot.isDirectory()) foot = unpacked;
-            File target = new File(work, "foot");
-            if (!target.exists()) foot.renameTo(target);
-            say("גרף ההליכה מוכן: " + new File(work, "foot"));
-            state.setText("ההורדה הושלמה");
+            say(run(new File(work, "pack"), line -> {
+                say(line);
+                state.setText(line);
+            }));
+            open.setEnabled(true);
         }));
-
-        build.addActionListener(e -> runAsync(() -> {
-            if (work == null) work = Files.createTempDirectory("pocketil-transit").toFile();
-            File zip = new File(work, "israel-public-transportation.zip");
-            if (!zip.isFile()) throw new IllegalStateException("צריך קודם להוריד את הנתונים");
-            File pack = new File(work, "pack");
-            say(run(pack, this::say));
-            state.setText("החבילה מוכנה");
-            if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(pack);
-        }));
-
         open.addActionListener(e -> {
             try {
                 File pack = new File(work, "pack");
                 if (!pack.isDirectory()) throw new IllegalStateException("החבילה עוד לא נבנתה");
                 if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(pack);
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(frame, ex.getMessage(), "שגיאה", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(null, ex.getMessage(), "שגיאה", JOptionPane.ERROR_MESSAGE);
             }
         });
+        open.setEnabled(false);
+        DesktopUi.Card status = ui.statusCard("מצב החבילה", state);
+        return ui.screen("בונה חבילת תחבורה ציבורית",
+                "הכלי מוריד את נתוני משרד התחבורה, בונה מהם את חבילת הניווט בתחבורה ציבורית "
+                        + "ושומר תיקייה. את התיקייה מייבאים ב-PocketIL: הגדרות · ניווט ותחבורה ציבורית · ייבוא.",
+                status, state, download, open, log);
+    }
 
-        frame.pack();
-        frame.setLocationRelativeTo(null);
-        frame.setVisible(true);
+    /** Paints the same screen to a PNG, so the design can be checked without a display. */
+    private void screenshot(File file) throws IOException {
+        JPanel panel = screen();
+        int width = 520;
+        int height = 820;
+        panel.setSize(width, height);
+        layoutTree(panel);
+        java.awt.image.BufferedImage image =
+                new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = image.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        panel.printAll(g);
+        g.dispose();
+        File parent = file.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("cannot create " + parent);
+        }
+        javax.imageio.ImageIO.write(image, "png", file);
+    }
+
+    private static void layoutTree(java.awt.Container container) {
+        container.doLayout();
+        for (java.awt.Component child : container.getComponents()) {
+            if (child instanceof java.awt.Container) layoutTree((java.awt.Container) child);
+        }
     }
 
     private void runAsync(Throwing task) {
@@ -161,15 +163,11 @@ public final class TransitPackDesktop {
 
     private void setEnabled(boolean on) {
         download.setEnabled(on);
-        build.setEnabled(on);
-        open.setEnabled(on);
+        if (!on) open.setEnabled(false);
     }
 
     private void say(String line) {
-        SwingUtilities.invokeLater(() -> {
-            log.append(line + "\n");
-            log.setCaretPosition(log.getDocument().getLength());
-        });
+        SwingUtilities.invokeLater(() -> log.append(line));
     }
 
     private interface Throwing {
@@ -203,7 +201,11 @@ public final class TransitPackDesktop {
         TransitPackBuilder.Pack pack;
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + timetable.getAbsolutePath())) {
             c.setAutoCommit(false);
-            pack = TransitPackBuilder.build(zip, new JdbcDb(c), packDir, status);
+            JdbcDb adapter = new JdbcDb(c);
+            pack = TransitPackBuilder.build(zip, adapter, packDir, status);
+            // The ministry feed has no transfers.txt: link the stops that are a short
+            // walk apart, or no journey can change line.
+            TransferBinder.bind(adapter, status);
         }
         status.status("חותם את החבילה");
         String sha = TransitPackBuilder.seal(packDir, pack.firstDay, pack.lastDay, pack.stops);
@@ -211,7 +213,7 @@ public final class TransitPackDesktop {
                 + "תקופת תוקף: " + pack.firstDay + " עד " + pack.lastDay + "\n"
                 + "נסיעות: " + pack.trips + ", תחנות: " + pack.stops + ", קווים: " + pack.routes + "\n"
                 + "generation.manifest SHA-256: " + sha + "\n"
-                + "כעת אפשר להעביר את התיקייה לטלפון ולייבא אותה ב-PocketIL: הגדרות ← ניווט ותחבורה ציבורית ← ייבוא.";
+                + "כעת אפשר להעביר את התיקייה לטלפון ולייבא אותה ב-PocketIL: הגדרות · ניווט ותחבורה ציבורית · ייבוא.";
     }
 
     static void fetch(String url, File target, Consumer<Integer> percent) throws IOException {
