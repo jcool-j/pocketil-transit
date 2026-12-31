@@ -5,25 +5,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Directed transfer links between stops that are close enough to walk between.
- * The pack format keeps them in the timetable's {@code transfers} table: without
- * it the router can only continue a trip on the stop it alighted at, so almost
- * every real journey across two lines is unreachable.
- *
- * The ministry feed has no transfers.txt, so the links are derived here, from the
- * stops the build already wrote. The walking time is estimated from the distance
- * between the two stops at a walking speed with a detour allowance, which keeps a
- * link from being optimistic enough to plan a change the rider cannot make. The
- * tools carry no routing graph, and a link only ever spans a couple of minutes of
- * walking, so the estimate is what the pack can honestly offer here.
- */
+/** Nearby stop pairs for the compact timetable. Legacy readers use the
+ * estimated seconds. Current PocketIL validates the directed walk on the
+ * installed pedestrian graph and re-searches with the actual walking time. */
 public final class TransferBinder {
 
     /** Stops further apart than this are not transfer candidates. */
     private static final double RADIUS_METERS = 120.0;
-    /** Roughly the radius, in degrees, for the grid that keeps the search local. */
-    private static final double CELL_DEGREES = 0.0012;
+    /** A 0.0012 degree cell is only 113 m wide at 32 degrees north.
+     * Use a wider cell so a 120 m pair in Israel cannot skip a longitude cell. */
+    private static final double CELL_DEGREES = 0.0015;
     private static final int MAX_LINKS = 1_500_000;
     private static final int MAX_SECONDS = 7200;
     /** Walking pace over a short hop, and the allowance for going round a block. */
@@ -73,7 +64,6 @@ public final class TransferBinder {
         List<long[]> links = new ArrayList<>(count * 3);
         int checked = 0;
         for (int a = 0; a < count; a++) {
-            if (links.size() >= MAX_LINKS) break;
             checked++;
             if (checked % 5000 == 0) say(progress, "מחשב קישורי הליכה " + (checked * 100L / count) + "%");
             double latA = stops.get(a)[0];
@@ -91,6 +81,8 @@ public final class TransferBinder {
                         long seconds = Math.round(metres * DETOUR / WALK_SPEED);
                         if (seconds < MIN_SECONDS) seconds = MIN_SECONDS;
                         if (seconds > MAX_SECONDS) continue;
+                        if (links.size() > MAX_LINKS - 2)
+                            throw new java.io.IOException("Transfer table exceeds supported size");
                         links.add(new long[]{a, b, seconds});
                         links.add(new long[]{b, a, seconds});
                     }

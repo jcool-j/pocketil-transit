@@ -9,7 +9,7 @@ from zipfile import ZipFile
 JAR = Path(__file__).resolve().parents[1] / "target" / "pocketil-transit-tool.jar"
 GRAPH = "nodes edges properties location_index geometry edgekv_keys edgekv_vals nodes_ch_foot shortcuts_foot"
 FEED = {
-    "stops": "stop_id,stop_name,stop_lat,stop_lon\nA,א,32,34\nB,ב,32.001,34.001\n",
+    "stops": "stop_id,stop_name,stop_lat,stop_lon\nA,א,32,34.00079\nB,ב,32,34.00201\n",
     "routes": "route_id,agency_id,route_short_name,route_type\nR,O,5,3\n",
     "trips": "route_id,service_id,trip_id,shape_id,direction_id\nR,S,T,P,0\n",
     "shapes": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nP,32,34,1\nP,32.001,34.001,2\n",
@@ -49,6 +49,8 @@ def main():
                 assert len(data) == int(size) and hashlib.sha256(data).hexdigest() == digest
             database = sqlite3.connect(archive.extract("timetable.sqlite", home))
             try:
+                # This pair is under 120 m yet two old longitude cells apart.
+                assert database.execute("SELECT count(*) FROM transfers").fetchone() == (2,)
                 days = dict(database.execute("SELECT day, service FROM date_service"))
                 assert len(days) == 6 and days["2027-01-04"] == "S"
                 assert "2026-12-28" not in days and "2026-12-31" not in days
