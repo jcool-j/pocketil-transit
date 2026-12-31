@@ -41,10 +41,19 @@ public final class TransitPackBuilder {
     public interface Db {
         void exec(String sql) throws Exception;
         Stmt prepare(String sql) throws Exception;
+        /** Read-only rows. The transfer binder needs the stop coordinates back. */
+        Rows query(String sql) throws Exception;
         void begin() throws Exception;
         void markSuccess() throws Exception;
         void commit() throws Exception;
         String integrityCheck() throws Exception;
+        void close() throws Exception;
+    }
+
+    public interface Rows {
+        boolean next() throws Exception;
+        double getDouble(int column) throws Exception;
+        long getLong(int column) throws Exception;
         void close() throws Exception;
     }
 
