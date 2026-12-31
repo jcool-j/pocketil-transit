@@ -17,6 +17,8 @@
         <maven.compiler.release>17</maven.compiler.release>
         <!-- MUST match the graphhopper-core dependency in app/build.gradle.kts -->
         <graphhopper.version>9.1</graphhopper.version>
+        <!-- Overridable so the same pom builds the car graph or the pedestrian graph. -->
+        <routing.mainClass>io.github.jcool_j.pocketil.routing.BuildGraph</routing.mainClass>
     </properties>
 
     <dependencies>
@@ -41,7 +43,7 @@
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>3.5.0</version>
                 <configuration>
-                    <mainClass>io.github.jcool_j.pocketil.routing.BuildGraph</mainClass>
+                    <mainClass>${routing.mainClass}</mainClass>
                 </configuration>
             </plugin>
         </plugins>

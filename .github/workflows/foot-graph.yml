@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           mvn -q -B -f graph/pom.xml compile exec:java \
-            -Dexec.mainClass=io.github.jcool_j.pocketil.routing.BuildFootGraph \
+            -Drouting.mainClass=io.github.jcool_j.pocketil.routing.BuildFootGraph \
             -Dexec.args="$PWD/israel-and-palestine.osm.pbf $PWD/dist/foot"
           ls -la dist/foot
 
