@@ -10,6 +10,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 
 import io.github.jcool_j.pocketil.transit.build.AndroidDb;
+import io.github.jcool_j.pocketil.transit.build.TransferBinder;
 import io.github.jcool_j.pocketil.transit.build.TransitPackBuilder;
 
 import java.io.File;
@@ -82,11 +83,18 @@ final class PackWork {
             SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(timetable, null);
             TransitPackBuilder.Pack result;
             try {
+                AndroidDb adapter = new AndroidDb(db);
                 db.beginTransaction();
-                result = TransitPackBuilder.build(feed, new AndroidDb(db), pack, status::update);
-                db.setTransactionSuccessful();
+                try {
+                    result = TransitPackBuilder.build(feed, adapter, pack, status::update);
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+                // The ministry feed has no transfers.txt: link the stops that are a
+                // short walk apart, or no journey can change line.
+                TransferBinder.bind(adapter, status::update);
             } finally {
-                db.endTransaction();
                 db.close();
             }
             java.nio.file.Files.write(info.toPath(),
