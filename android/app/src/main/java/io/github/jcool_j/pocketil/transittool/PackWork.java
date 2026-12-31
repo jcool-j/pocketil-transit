@@ -141,8 +141,7 @@ final class PackWork {
         if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
         if (!new File(footDir, "nodes").isFile()) {
             if (!footZip.isFile()) {
-                status.update("מוריד את גרף ההליכה (כ-64MB)");
-                download(FOOT, footZip);
+                download(FOOT, footZip, status, "מוריד את גרף ההליכה");
             }
             // Unpacked straight into the pack. Unpacking into a second folder and then
             // copying the graph across wrote and read 126MB twice on the phone.
@@ -159,8 +158,7 @@ final class PackWork {
         }
 
         if (!feed.isFile()) {
-            status.update("מוריד את נתוני משרד התחבורה (כ-150MB)");
-            download(FEED, feed);
+            download(FEED, feed, status, "מוריד את נתוני משרד התחבורה");
         }
         status.update("בונה את לוח הזמנים, המחירים והגיאומטריה");
         File timetable = new File(pack, "timetable.sqlite");
@@ -231,7 +229,8 @@ final class PackWork {
 
     /** Downloads to a temporary name and only then takes the target's place, so a
      * connection that drops half way cannot leave a file that looks finished. */
-    static void download(String url, File target) throws IOException {
+    private static void download(String url, File target, Status status, String stage) throws IOException {
+        status.update(stage);
         File part = new File(target.getPath() + ".part");
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setInstanceFollowRedirects(true);
@@ -243,6 +242,7 @@ final class PackWork {
             if (code != 200) throw new IOException("HTTP " + code + " עבור " + url);
             long total = c.getContentLengthLong();
             long done = 0;
+            long lastUpdate = 0;
             try (InputStream in = new BufferedInputStream(c.getInputStream(), 1 << 16);
                  OutputStream out = new BufferedOutputStream(new FileOutputStream(part), 1 << 16)) {
                 byte[] buffer = new byte[256 * 1024];
@@ -250,6 +250,11 @@ final class PackWork {
                 while ((n = in.read(buffer)) > 0) {
                     out.write(buffer, 0, n);
                     done += n;
+                    if (done - lastUpdate >= 4L * 1024 * 1024 || done == total) {
+                        lastUpdate = done;
+                        String amount = total > 0 ? (100L * done / total) + "%" : (done / (1024 * 1024)) + " MiB";
+                        status.update(stage + " · " + amount);
+                    }
                 }
             }
             if (total > 0 && done != total) {
@@ -258,6 +263,7 @@ final class PackWork {
             if (target.exists() && !target.delete()) throw new IOException("cannot replace " + target);
             if (!part.renameTo(target)) throw new IOException("cannot finish " + target);
         } finally {
+            c.disconnect();
             if (part.exists()) part.delete();
         }
     }

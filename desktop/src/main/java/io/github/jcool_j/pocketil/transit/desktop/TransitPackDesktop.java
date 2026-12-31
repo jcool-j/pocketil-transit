@@ -67,10 +67,11 @@ public final class TransitPackDesktop {
             System.out.println(run(out, s -> System.out.println("[status] " + s), feed, foot));
             return;
         }
-        if (args.length >= 2 && "--screenshot".equals(args[0])) {
+        if (args.length == 2 && "--screenshot".equals(args[0])) {
             new TransitPackDesktop().screenshot(new File(args[1]));
             return;
         }
+        if (args.length != 0) throw new IllegalArgumentException("--cli <folder> [--feed <zip>] [--foot <zip>]");
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         SwingUtilities.invokeLater(() -> new TransitPackDesktop().show());
     }
@@ -281,6 +282,7 @@ public final class TransitPackDesktop {
             if (target.exists() && !target.delete()) throw new IOException("cannot replace " + target);
             if (!part.renameTo(target)) throw new IOException("cannot finish " + target);
         } finally {
+            c.disconnect();
             if (part.exists()) part.delete();
         }
     }

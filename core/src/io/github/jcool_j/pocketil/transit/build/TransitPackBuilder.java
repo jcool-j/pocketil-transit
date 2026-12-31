@@ -1342,7 +1342,7 @@ public final class TransitPackBuilder {
         StringBuilder text = manifestHeader(firstDay, lastDay, stops);
         for (String path : paths) {
             File f = new File(folder, path);
-            if (!f.isFile()) throw new IOException("not a regular pack file");
+            if (!f.isFile() || f.length() == 0) throw new IOException("Missing or empty pack component: " + path);
             text.append("file ").append(path).append(' ').append(f.length())
                     .append(' ').append(sha256(f)).append('\n');
         }
@@ -1395,7 +1395,7 @@ public final class TransitPackBuilder {
             out.setLevel(level);
             for (String path : paths) {
                 File f = new File(folder, path);
-                if (!f.isFile()) throw new IOException("not a regular pack file");
+                if (!f.isFile() || f.length() == 0) throw new IOException("Missing or empty pack component: " + path);
                 digest.reset();
                 out.putNextEntry(new ZipEntry(path));
                 try (InputStream in = new FileInputStream(f)) {
