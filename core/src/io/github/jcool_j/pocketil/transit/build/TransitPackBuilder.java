@@ -983,7 +983,7 @@ public final class TransitPackBuilder {
                 if (c < 0 || c > 9) throw new IOException("invalid number");
                 fraction = fraction * 10 + c;
                 scale *= 10;
-                if (++fractionDigits > 12) throw new IOException("invalid number");
+                if (++fractionDigits > 15) throw new IOException("invalid number");
                 i++;
             }
             if (fractionDigits == 0) throw new IOException("invalid number");
