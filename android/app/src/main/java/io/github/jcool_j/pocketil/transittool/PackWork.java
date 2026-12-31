@@ -63,6 +63,17 @@ final class PackWork {
         // An earlier version unpacked the graph next to the pack and left it there.
         deleteTree(new File(work, "graph"));
 
+        // A feed and a graph handed to the app from outside (the CI harness seeds
+        // them through the app's own private directory, which is the only place
+        // another user cannot write into) are copied into the work directory, so the
+        // two downloads are skipped. A real user has nothing here and downloads.
+        File seed = new File(context.getFilesDir(), "seed");
+        for (String name : new String[]{"foot.zip", "feed.zip"}) {
+            File target = new File(work, name);
+            File source = new File(seed, name);
+            if (!target.isFile() && source.isFile()) copy(source, target);
+        }
+
         // build.txt is written only once a build finished, so it - not the timetable -
         // is what says a pack can be reused. A run that died half way used to leave a
         // timetable behind that every later attempt then trusted, and the app could
