@@ -37,6 +37,8 @@ import javax.swing.UIManager;
  * headless build into that folder.
  */
 public final class TransitPackDesktop {
+    private static final String UPDATE = "pocketil-transit-schedule.zip";
+    private String lastOutput = TransitPackDesktop.PACK_ZIP;
     private static final String PACK_ZIP = "pocketil-transit-pack.zip";
 
     static final String FEED = "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip";
@@ -55,23 +57,25 @@ public final class TransitPackDesktop {
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && "--cli".equals(args[0])) {
             if (args.length < 2 || args.length % 2 != 0)
-                throw new IllegalArgumentException("--cli <folder> [--feed <zip>] [--foot <zip>]");
+                throw new IllegalArgumentException("--cli <folder> [--feed <zip>] [--foot <zip> | --base <full-pack.zip>]");
             File out = new File(args[1]);
             File feed = null;
             File foot = null;
+            File base = null;
             for (int i = 2; i + 1 < args.length; i += 2) {
                 if ("--feed".equals(args[i]) && feed == null) feed = new File(args[i + 1]);
-                else if ("--foot".equals(args[i]) && foot == null) foot = new File(args[i + 1]);
+                else if ("--foot".equals(args[i]) && foot == null && base == null) foot = new File(args[i + 1]);
+                else if ("--base".equals(args[i]) && foot == null && base == null) base = new File(args[i + 1]);
                 else throw new IllegalArgumentException("Unknown or repeated CLI option");
             }
-            System.out.println(run(out, s -> System.out.println("[status] " + s), feed, foot));
+            System.out.println(run(out, s -> System.out.println("[status] " + s), feed, foot, base));
             return;
         }
         if (args.length == 2 && "--screenshot".equals(args[0])) {
             new TransitPackDesktop().screenshot(new File(args[1]));
             return;
         }
-        if (args.length != 0) throw new IllegalArgumentException("--cli <folder> [--feed <zip>] [--foot <zip>]");
+        if (args.length != 0) throw new IllegalArgumentException("--cli <folder> [--feed <zip>] [--foot <zip> | --base <full-pack.zip>]");
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         SwingUtilities.invokeLater(() -> new TransitPackDesktop().show());
     }
@@ -95,23 +99,31 @@ public final class TransitPackDesktop {
             chooser.applyComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
             if (chooser.showDialog(null, "שמירה כאן") != JFileChooser.APPROVE_OPTION) return;
             File folder = chooser.getSelectedFile();
-            if (new File(folder, PACK_ZIP).exists() && JOptionPane.showConfirmDialog(null,
+            File full = new File(folder, PACK_ZIP);
+            int option = full.isFile() ? JOptionPane.showOptionDialog(null,
+                    "יש בתיקייה חבילה מלאה. איזה קובץ להכין?", "עדכון נתוני תחבורה",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                    new String[]{"לוחות זמנים בלבד", "חבילה מלאה", "ביטול"}, null) : 1;
+            if (option != 0 && option != 1) return;
+            String output = option == 0 ? UPDATE : PACK_ZIP;
+            if (new File(folder, output).exists() && JOptionPane.showConfirmDialog(null,
                     "להחליף את החבילה הקיימת לאחר הצלחת הבנייה?", "שמירה",
                     JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
             runAsync(() -> {
                 say(run(folder, line -> SwingUtilities.invokeLater(() -> {
                     log.append(line);
                     state.setText(line);
-                }), null, null));
+                }), null, null, option == 0 ? full : null));
                 SwingUtilities.invokeLater(() -> {
                     work = folder;
+                    lastOutput = output;
                     state.setText("החבילה מוכנה לייבוא ב־PocketIL");
                 });
             });
         });
         open.addActionListener(e -> {
             try {
-                File pack = new File(work, PACK_ZIP);
+                File pack = new File(work, lastOutput);
                 if (!pack.isFile()) throw new IllegalStateException("החבילה עוד לא נבנתה");
                 if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
                     Desktop.getDesktop().open(pack.getParentFile());
@@ -179,7 +191,7 @@ public final class TransitPackDesktop {
 
     private void setEnabled(boolean on) {
         download.setEnabled(on);
-        open.setEnabled(on && work != null && new File(work, PACK_ZIP).isFile());
+        open.setEnabled(on && work != null && new File(work, lastOutput).isFile());
     }
 
     private void say(String line) {
@@ -193,21 +205,28 @@ public final class TransitPackDesktop {
     /** Build in isolation. Never delete a user's existing files in the chosen directory. */
     static String run(File destination, TransitPackBuilder.Progress status, File localFeed, File localFoot)
             throws Exception {
+        return run(destination, status, localFeed, localFoot, null);
+    }
+
+    static String run(File destination, TransitPackBuilder.Progress status, File localFeed, File localFoot,
+                      File base) throws Exception {
         Files.createDirectories(destination.toPath());
-        File output = new File(destination, PACK_ZIP);
+        File output = new File(destination, base == null ? PACK_ZIP : UPDATE);
+        if (base != null && (!base.isFile() || output.getCanonicalFile().equals(base.getCanonicalFile())))
+            throw new IOException("נדרש קובץ חבילה מלאה נפרד");
         if (output.getCanonicalFile().equals(localFeed == null ? null : localFeed.getCanonicalFile())
                 || output.getCanonicalFile().equals(localFoot == null ? null : localFoot.getCanonicalFile()))
             throw new IOException("Output would replace an input file");
         File tmp = Files.createTempDirectory("pocketil-transit").toFile();
         try {
-            return build(tmp, output, status, localFeed, localFoot);
+            return build(tmp, output, status, localFeed, localFoot, base);
         } finally {
             deleteTree(tmp);
         }
     }
 
     private static String build(File tmp, File zipOut, TransitPackBuilder.Progress status,
-                                File localFeed, File localFoot) throws Exception {
+                                File localFeed, File localFoot, File base) throws Exception {
         File packDir = new File(tmp, "pack");
         File zip = localFeed != null ? localFeed : new File(tmp, "israel-public-transportation.zip");
         if (localFeed == null) {
@@ -215,16 +234,18 @@ public final class TransitPackDesktop {
             fetch(FEED, zip, p -> status.status("הורדת נתוני משרד התחבורה " + p + "%"));
         }
         File footZip = localFoot != null ? localFoot : new File(tmp, "foot.zip");
-        if (localFoot == null) {
+        if (base == null && localFoot == null) {
             status.status("מוריד את גרף ההליכה");
             fetch(FOOT, footZip, p -> status.status("הורדת גרף ההליכה " + p + "%"));
         }
         if (!packDir.isDirectory() && !packDir.mkdirs()) throw new IOException("cannot create " + packDir);
-        File footTarget = new File(packDir, "foot");
-        status.status("פותח את גרף ההליכה");
-        // Only the graph files the pack carries, unpacked straight into the pack.
-        unzip(footZip, footTarget, GRAPH);
-        if (!new File(footTarget, "nodes").isFile()) throw new IOException("foot graph missing from the download");
+        if (base == null) {
+            File footTarget = new File(packDir, "foot");
+            status.status("פותח את גרף ההליכה");
+            // Only the graph files the pack carries, unpacked straight into the pack.
+            unzip(footZip, footTarget, GRAPH);
+            if (!new File(footTarget, "nodes").isFile()) throw new IOException("foot graph missing from the download");
+        } else status.status("עדכון לוחות זמנים בלבד, עם גרף ההליכה מהחבילה המלאה");
         File timetable = new File(packDir, "timetable.sqlite");
         if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace " + timetable);
 
@@ -240,7 +261,7 @@ public final class TransitPackDesktop {
             TransferBinder.bind(adapter, status);
         }
         status.status("בודק ואורז לקובץ אחד לייבוא");
-        String sha = TransitPackBuilder.sealAndZip(packDir, zipOut, pack.firstDay, pack.lastDay, pack.stops, 6);
+        String sha = TransitPackBuilder.sealAndZip(packDir, zipOut, pack.firstDay, pack.lastDay, pack.stops, 6, base);
         return "החבילה מוכנה: " + zipOut + "\n"
                 + "תקופת תוקף: " + pack.firstDay + " עד " + pack.lastDay + "\n"
                 + "נסיעות: " + pack.trips + ", תחנות: " + pack.stops + ", קווים: " + pack.routes + "\n"

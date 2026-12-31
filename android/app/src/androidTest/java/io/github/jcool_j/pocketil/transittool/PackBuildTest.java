@@ -81,13 +81,28 @@ public final class PackBuildTest {
             assertTrue("build did not finish", state[0]);
             assertTrue("save not enabled after retry", state[1]);
             assertTrue("interrupted record not cleared", !new File(work, "build.txt").exists());
+            TextView update = find(root, "עדכון לוחות זמנים בלבד");
+            assertTrue("missing update control", update != null && update.isEnabled());
+            driver.runOnMainSync(update::performClick);
+            long until = SystemClock.elapsedRealtime() + 2400000;
+            do {
+                SystemClock.sleep(500);
+                driver.runOnMainSync(() -> state[0] = build.isEnabled());
+            } while (!state[0] && SystemClock.elapsedRealtime() < until);
+            File delta = new File(work, PackWork.UPDATE);
+            assertTrue("update did not finish", state[0] && delta.isFile());
+            try (ZipFile archive = new ZipFile(delta)) {
+                assertTrue("missing delta marker", archive.getEntry("schedule-only") != null);
+                assertTrue("unexpected graph", archive.getEntry("foot/nodes") == null);
+            }
+            copy(delta, new File(context.getExternalFilesDir(null), "schedule.zip"));
         } finally {
             driver.runOnMainSync(activity::finish);
         }
-        File zip = PackWork.previousExport(context);
+        File zip = PackWork.fullExport(context);
         assertTrue("export did not survive leaving activity", zip != null);
         long elapsed = SystemClock.elapsedRealtime() - started;
-        System.out.println("TOOL build: " + elapsed / 1000 + "s total, peak heap " + peakHeap / (1024 * 1024) + "MB");
+        System.out.println("TOOL full plus update: " + elapsed / 1000 + "s total, peak heap " + peakHeap / (1024 * 1024) + "MB");
         assertTrue("the tool wrote no pack", zip.isFile() && zip.length() > 0);
         System.out.println("TOOL pack: " + zip.length() + " bytes");
 

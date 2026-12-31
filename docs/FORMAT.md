@@ -39,5 +39,14 @@ authenticated distribution catalog. Import only a package from a trusted source.
 
 An atomic app-private record holds the current and previous digests. Importing
 the same ZIP again preserves the prior generation. Rollback verifies that
-generation again before switching. Old generations are retained. The user
-can explicitly remove all installed transit data through Settings.
+generation again before switching. The user can explicitly remove older generations
+while retaining the verified current and previous generations.
+
+## Schedule update
+
+The schedule ZIP has a zero-length `schedule-only` entry and the three root
+components plus a full manifest. Its sorted `foot/` rows reference the exact
+graph hashes and sizes from a prior full ZIP. It carries no graph files.
+The reader requires an intact, matching installed graph, links its immutable
+files into staging where possible, and verifies the complete generation before
+activation. Export from PocketIL always includes the entire graph.

@@ -1367,10 +1367,17 @@ public final class TransitPackBuilder {
      */
     public static String sealAndZip(File folder, File zip, String firstDay, String lastDay, long stops,
                                     int level) throws Exception {
+        return sealAndZip(folder, zip, firstDay, lastDay, stops, level, null);
+    }
+
+    /** A schedule update references each exact graph component from a prior
+     * full export. PocketIL independently verifies the matching installed files. */
+    public static String sealAndZip(File folder, File zip, String firstDay, String lastDay, long stops,
+                                    int level, File previousFull) throws Exception {
         // A failed build must not truncate an earlier export or expose a partial ZIP.
         File part = File.createTempFile("transit-", ".part", zip.getAbsoluteFile().getParentFile());
         try {
-            String digest = writeArchive(folder, part, firstDay, lastDay, stops, level);
+            String digest = writeArchive(folder, part, firstDay, lastDay, stops, level, previousFull);
             try {
                 java.nio.file.Files.move(part.toPath(), zip.toPath(),
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
@@ -1384,15 +1391,58 @@ public final class TransitPackBuilder {
     }
 
     private static String writeArchive(File folder, File zip, String firstDay, String lastDay, long stops,
-                                       int level) throws Exception {
-        ArrayList<String> paths = packPaths(folder);
+                                       int level, File previousFull) throws Exception {
+        java.util.TreeMap<String, String> referenced = new java.util.TreeMap<>();
+        ArrayList<String> paths;
+        if (previousFull == null) paths = packPaths(folder);
+        else {
+            paths = new ArrayList<>(Arrays.asList(ROOT_FILES));
+            try (ZipFile base = new ZipFile(previousFull)) {
+                ZipEntry manifest = base.getEntry(MANIFEST);
+                if (manifest == null || manifest.getSize() < 1 || manifest.getSize() > 16384 ||
+                        base.getEntry("schedule-only") != null) throw new IOException("נדרשת חבילה מלאה תקינה");
+                byte[] bytes = new byte[(int) manifest.getSize()];
+                try (java.io.DataInputStream input = new java.io.DataInputStream(base.getInputStream(manifest))) {
+                    input.readFully(bytes);
+                }
+                String content = new String(bytes, StandardCharsets.US_ASCII);
+                if (!content.startsWith("PocketIL-Transit-Pack 1\ntimetable-schema 3\n"))
+                    throw new IOException("גרסת החבילה אינה נתמכת");
+                java.util.Set<String> seen = new HashSet<>();
+                for (String row : content.split("\n")) {
+                    if (!row.startsWith("file foot/")) continue;
+                    if (!row.matches("file foot/[a-z_]+ [1-9][0-9]{0,9} [a-f0-9]{64}"))
+                        throw new IOException("Invalid graph reference");
+                    String[] fields = row.split(" ");
+                    String name = fields[1].substring(5);
+                    ZipEntry component = base.getEntry(fields[1]);
+                    if (!seen.add(name) || component == null || component.getSize() != Long.parseLong(fields[2]))
+                        throw new IOException("Incomplete graph reference");
+                    referenced.put(fields[1], row);
+                    paths.add(fields[1]);
+                }
+                if (!seen.containsAll(Arrays.asList(GRAPH_FILES))) throw new IOException("Missing graph");
+                seen.removeAll(Arrays.asList(GRAPH_FILES));
+                seen.removeAll(Arrays.asList(OPTIONAL_GRAPH_FILES));
+                if (!seen.isEmpty()) throw new IOException("Unexpected graph component");
+            }
+            java.util.Collections.sort(paths);
+        }
         StringBuilder text = manifestHeader(firstDay, lastDay, stops);
         java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[128 * 1024];
         try (ZipOutputStream out = new ZipOutputStream(
                 new BufferedOutputStream(new FileOutputStream(zip), 128 * 1024))) {
             out.setLevel(level);
+            if (previousFull != null) {
+                out.putNextEntry(new ZipEntry("schedule-only"));
+                out.closeEntry();
+            }
             for (String path : paths) {
+                if (referenced.containsKey(path)) {
+                    text.append(referenced.get(path)).append('\n');
+                    continue;
+                }
                 File f = new File(folder, path);
                 if (!f.isFile() || f.length() == 0) throw new IOException("Missing or empty pack component: " + path);
                 digest.reset();

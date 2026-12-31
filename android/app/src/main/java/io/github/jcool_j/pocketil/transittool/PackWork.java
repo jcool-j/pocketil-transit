@@ -45,9 +45,18 @@ final class PackWork {
         void update(String text);
     }
 
+    static final String UPDATE = "pocketil-transit-schedule.zip";
     private static final String EXPORT = "pocketil-transit-pack.zip";
 
     static File previousExport(Context context) {
+        File full = fullExport(context);
+        File base = context.getExternalFilesDir(null);
+        if (base == null) return null;
+        File update = new File(base, "build/" + UPDATE);
+        return full != null && update.isFile() && update.lastModified() > full.lastModified() ? update : full;
+    }
+
+    static File fullExport(Context context) {
         File base = context.getExternalFilesDir(null);
         if (base == null) return null;
         File file = new File(base, "build/" + EXPORT);
@@ -76,15 +85,22 @@ final class PackWork {
 
     private static String componentSizes(File pack) throws IOException {
         StringBuilder sizes = new StringBuilder();
-        for (String name : TransitPackBuilder.packPaths(pack)) {
+        for (String name : new File(pack, "foot").isDirectory() ? TransitPackBuilder.packPaths(pack) :
+                Arrays.asList("fares.pifr", "geometry.bin", "timetable.sqlite")) {
             File f = new File(pack, name);
-            if (!f.isFile()) throw new IOException("Incomplete pack");
+            if (!f.isFile() || f.length() == 0) throw new IOException("Incomplete pack");
             sizes.append(name).append('=').append(f.length()).append(',');
         }
         return sizes.toString();
     }
 
     static synchronized File build(Context context, Status status) throws Exception {
+        return build(context, status, false);
+    }
+
+    static synchronized File build(Context context, Status status, boolean scheduleOnly) throws Exception {
+        File previous = scheduleOnly ? fullExport(context) : null;
+        if (scheduleOnly && previous == null) throw new IOException("נדרשת חבילה מלאה");
         File base = context.getExternalFilesDir(null);
         if (base == null) throw new IOException("האחסון אינו זמין");
         File work = new File(base, "build");
@@ -110,12 +126,12 @@ final class PackWork {
         }
 
         String[] parts = resumeRecord(info, pack);
-        if (parts == null) {
+        if (parts == null || scheduleOnly == new File(pack, "foot").isDirectory()) {
             if (pack.exists() || info.exists()) status.update("הבנייה הקודמת נקטעה. מתחילים מחדש");
             deleteTree(pack);
             info.delete();
             try {
-                buildPack(pack, footZip, feed, info, status);
+                buildPack(pack, footZip, feed, info, status, scheduleOnly);
                 parts = resumeRecord(info, pack);
                 if (parts == null) throw new IOException("רישום הבנייה אינו תקין");
             } catch (Throwable failure) {
@@ -127,36 +143,41 @@ final class PackWork {
             status.update("ממשיך באריזת החבילה מהבנייה הקודמת");
         }
         feed.delete();
-        File zip = new File(work, EXPORT);
+        File zip = new File(work, scheduleOnly ? UPDATE : EXPORT);
         status.update("בודק ואורז את החבילה לקובץ אחד");
-        TransitPackBuilder.sealAndZip(pack, zip, parts[0], parts[1], Long.parseLong(parts[2]), 1);
+        TransitPackBuilder.sealAndZip(pack, zip, parts[0], parts[1], Long.parseLong(parts[2]), 1, previous);
         info.delete();
         deleteTree(pack);
         return zip;
     }
 
-    private static void buildPack(File pack, File footZip, File feed, File info, Status status)
+    private static void buildPack(File pack, File footZip, File feed, File info, Status status, boolean scheduleOnly)
             throws Exception {
-        File footDir = new File(pack, "foot");
-        if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
-        if (!new File(footDir, "nodes").isFile()) {
-            if (!footZip.isFile()) {
-                download(FOOT, footZip, status, "מוריד את גרף ההליכה");
+        if (scheduleOnly) {
+            status.update("מעדכן לוחות זמנים בלבד ללא הורדת גרף");
+            if (!pack.isDirectory() && !pack.mkdirs()) throw new IOException("Cannot create build folder");
+        } else {
+            File footDir = new File(pack, "foot");
+            if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
+            if (!new File(footDir, "nodes").isFile()) {
+                if (!footZip.isFile()) {
+                    download(FOOT, footZip, status, "מוריד את גרף ההליכה");
+                }
+                // Unpacked straight into the pack. Unpacking into a second folder and then
+                // copying the graph across wrote and read 126MB twice on the phone.
+                status.update("פותח את גרף ההליכה");
+                try {
+                    unzip(footZip, pack, GRAPH);
+                    for (String name : GRAPH)
+                        if (!"turn_costs".equals(name) && !new File(footDir, name).isFile())
+                            throw new IOException("גרף ההליכה אינו שלם");
+                } catch (IOException invalid) {
+                    footZip.delete();
+                    throw invalid;
+                }
             }
-            // Unpacked straight into the pack. Unpacking into a second folder and then
-            // copying the graph across wrote and read 126MB twice on the phone.
-            status.update("פותח את גרף ההליכה");
-            try {
-                unzip(footZip, pack, GRAPH);
-                for (String name : GRAPH)
-                    if (!"turn_costs".equals(name) && !new File(footDir, name).isFile())
-                        throw new IOException("גרף ההליכה אינו שלם");
-            } catch (IOException invalid) {
-                footZip.delete();
-                throw invalid;
-            }
-        }
 
+        }
         if (!feed.isFile()) {
             download(FEED, feed, status, "מוריד את נתוני משרד התחבורה");
         }

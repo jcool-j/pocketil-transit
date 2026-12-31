@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
     private TextView log;
     private LinearLayout logCard;
     private TextView build;
+    private TextView schedule;
     private TextView save;
     private File zip;
     private boolean busy;
@@ -53,12 +54,16 @@ public final class MainActivity extends Activity {
         cardParams.bottomMargin = ui.dp(16);
         root.addView(card, cardParams);
 
-        build = ui.pill("הורדה ובנייה", R.drawable.ic_download_24, true, () -> run(this::buildPack));
+        build = ui.pill("הורדה ובנייה", R.drawable.ic_download_24, true, () -> run(() -> buildPack(false)));
         LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         buttonParams.bottomMargin = ui.dp(8);
         root.addView(build, buttonParams);
 
+        schedule = ui.pill("עדכון לוחות זמנים בלבד", R.drawable.ic_download_24, false,
+                () -> run(() -> buildPack(true)));
+        schedule.setVisibility(PackWork.fullExport(this) == null ? View.GONE : View.VISIBLE);
+        root.addView(schedule, new LinearLayout.LayoutParams(buttonParams));
         zip = PackWork.previousExport(this);
         save = ui.pill(Build.VERSION.SDK_INT >= 29 ? "שמירה להורדות" : "שמירת קובץ",
                 R.drawable.ic_import_24, false, this::savePack);
@@ -116,6 +121,7 @@ public final class MainActivity extends Activity {
         if (busy) return;
         busy = true;
         setEnabled(build, false);
+        setEnabled(schedule, false);
         setEnabled(save, false);
         new Thread(() -> {
             try {
@@ -126,6 +132,8 @@ public final class MainActivity extends Activity {
                 main.post(() -> {
                     busy = false;
                     setEnabled(build, true);
+                    schedule.setVisibility(PackWork.fullExport(this) == null ? View.GONE : View.VISIBLE);
+                    setEnabled(schedule, true);
                     setEnabled(save, zip != null && zip.isFile());
                 });
             }
@@ -137,14 +145,15 @@ public final class MainActivity extends Activity {
         view.setAlpha(on ? 1f : 0.4f);
     }
 
-    private void buildPack() throws Exception {
+    private void buildPack(boolean scheduleOnly) throws Exception {
         stage = "הכנת החבילה";
         zip = PackWork.build(this, text -> {
             stage = text;
             say(text);
-        });
+        }, scheduleOnly);
         main.post(() -> {
-            status.setText("החבילה מוכנה. אפשר לשמור אותה להורדות ולייבא ב-PocketIL.");
+            status.setText(scheduleOnly ? "העדכון מוכן. יש לייבא ב-PocketIL כשהחבילה המלאה מותקנת." :
+                    "החבילה מוכנה. אפשר לשמור אותה להורדות ולייבא ב-PocketIL.");
             log.append("ZIP: " + zip + " (" + zip.length() + " בייט)\n");
             setEnabled(save, true);
         });

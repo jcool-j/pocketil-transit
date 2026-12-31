@@ -56,6 +56,16 @@ def main():
                 assert database.execute("SELECT last_arrival FROM trips").fetchone() == (86700,)
             finally:
                 database.close()
+        delta = cli[:-2] + ["--base", str(export)]
+        subprocess.run(delta, cwd=home, check=True)
+        update = out / "pocketil-transit-schedule.zip"
+        with ZipFile(update) as archive, ZipFile(export) as full:
+            assert set(archive.namelist()) == {"schedule-only", "timetable.sqlite", "fares.pifr",
+                                                "geometry.bin", "generation.manifest"}
+            def graph_rows(z):
+                return [line for line in z.read("generation.manifest").splitlines() if b"file foot/" in line]
+            assert graph_rows(archive) == graph_rows(full) and len(graph_rows(full)) == 9
+        assert subprocess.run(delta[:-1] + [str(update)], cwd=home, capture_output=True).returncode != 0
         # Quiet Sundays at the coverage edge must not be treated as expired.
         with ZipFile(home / "feed.zip", "w") as feed:
             for name, data in FEED.items():

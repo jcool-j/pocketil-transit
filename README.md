@@ -12,7 +12,11 @@ Both tools fetch the Ministry of Transport's daily GTFS directly over HTTPS and 
 - **Windows, macOS and Linux** — Use Java 17 or newer. Run `mvn -f desktop/pom.xml package`, then `java -jar desktop/target/pocketil-transit-tool.jar`. Select **הורדה ובנייה** and choose a folder. **פתיחת החבילה** opens it. The same JAR works across platforms. Use `java -Dpocketil.dark=true -jar desktop/target/pocketil-transit-tool.jar` to force the dark palette.
 - **Automation** — Run `java -jar pocketil-transit-tool.jar --cli "output folder"`. Optional `--feed local-gtfs.zip` and `--foot local-graph.zip` use files already on your computer. The ZIP is written **inside** the output folder. A failed build exits with an error and leaves the previous export intact. Run `python desktop/tests/smoke.py` after packaging for a network-free check with invented data.
 
-If the official server refuses the download, the status identifies the failing stage. Try again later. The helpers never silently substitute sample data. Coverage comes from the file, usually about a month. Transfer distances between nearby stops are estimates and may cross barriers.
+If the official server refuses the download, the status identifies the failing stage. Try again later. The helpers never silently substitute sample data. Coverage comes from the file, usually about a month. The timetable includes nearby stop pairs. PocketIL checks candidate transfers on the installed walking graph. Mapped paths may be out of date.
+
+## Smaller schedule updates
+
+Keep a full ZIP for first installation and recovery. On Android, after a full build, select **עדכון לוחות זמנים בלבד**. On desktop select the folder with the previous full export and choose **לוחות זמנים בלבד**. The CLI equivalent is `java -jar pocketil-transit-tool.jar --cli "output folder" --base "full/pocketil-transit-pack.zip"`. You may add `--feed` for a local GTFS. The new file is `pocketil-transit-schedule.zip`. This mode skips the graph download. It uses the previous manifest to specify exactly which graph must be installed. For a new graph or a mismatch, build and import a full ZIP.
 
 ## Data and source
 
