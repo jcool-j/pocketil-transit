@@ -8,8 +8,8 @@ android {
         applicationId = "io.github.jcool_j.pocketil.transittool"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -25,9 +25,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // Release signing comes from the environment, the same way the PocketIL app
-    // does it. Without it the release build falls back to the debug key so a
-    // local build never breaks.
+    // Missing release credentials leave the release variant unsigned. Never
+    // silently substitute a debug certificate in a distributable build.
     signingConfigs {
         create("release") {
             val ksPath = System.getenv("POCKETIL_KEYSTORE")
@@ -49,7 +48,7 @@ android {
             isMinifyEnabled = false
             val ksPath = System.getenv("POCKETIL_KEYSTORE")
             signingConfig = if (!ksPath.isNullOrEmpty() && file(ksPath).exists())
-                signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+                signingConfigs.getByName("release") else null
         }
     }
 }

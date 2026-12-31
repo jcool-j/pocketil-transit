@@ -6,7 +6,7 @@
 
   <groupId>io.github.jcool-j</groupId>
   <artifactId>pocketil-transit-tool</artifactId>
-  <version>1.0.0</version>
+  <version>1.2.0</version>
   <packaging>jar</packaging>
   <name>PocketIL transit tool</name>
   <description>Downloads the Israeli Ministry of Transport GTFS feed and builds the PocketIL offline transit pack on a desktop.</description>
