@@ -28,8 +28,11 @@ public final class JdbcDb implements TransitPackBuilder.Db {
         final ResultSet rs = s.executeQuery(sql);
         return new TransitPackBuilder.Rows() {
             public boolean next() throws Exception { return rs.next(); }
-            public double getDouble(int column) throws Exception { return rs.getDouble(column); }
-            public long getLong(int column) throws Exception { return rs.getLong(column); }
+            // The builder addresses columns from 0, as Android's Cursor does; JDBC
+            // counts from 1. Without this the desktop build died in the transfer-link
+            // step with "Invalid column index".
+            public double getDouble(int column) throws Exception { return rs.getDouble(column + 1); }
+            public long getLong(int column) throws Exception { return rs.getLong(column + 1); }
             public void close() throws Exception {
                 rs.close();
                 s.close();
