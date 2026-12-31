@@ -29,7 +29,19 @@ The walking graph is published as a release asset by `.github/workflows/foot-gra
   on a desktop JVM against an independently written Python reference.
 - `graph/` - builds the OpenStreetMap pedestrian graph with GraphHopper.
 - `docs/FORMAT.md` - the pack format and its verification rules.
-- `android/`, `desktop/` - the two programs (in progress).
+- `android/` - the standalone Android app (in progress).
+- `desktop/` - the Windows/desktop tool: `mvn -f desktop/pom.xml package` builds
+  `pocketil-transit-tool.jar`, and `pocketil-transit-tool.bat` runs it. It needs
+  Java 17 or newer.
+
+## The desktop tool
+
+One window, three steps: download the ministry feed and the walking graph, build
+the pack, then open the folder. The pack folder holds `timetable.sqlite`,
+`fares.pifr`, `geometry.bin`, `foot/` and a sealed `generation.manifest`; copy it
+to the phone and import it in PocketIL under Settings, public transit.
+
+Headless: `java -jar pocketil-transit-tool.jar --cli <folder>`.
 
 ## Licence
 
