@@ -105,10 +105,12 @@ public final class TransitPackDesktop {
             File footZip = new File(work, "foot.zip");
             say("מוריד את גרף ההליכה...");
             fetch(FOOT, footZip, p -> state.setText("גרף הליכה: " + p + "%"));
-            unzip(footZip, new File(work, "foot-unpacked"));
-            File foot = new File(work, "foot-unpacked/foot");
+            File unpacked = new File(work, "foot-unpacked");
+            unzip(footZip, unpacked);
+            File foot = new File(unpacked, "foot");
+            if (!foot.isDirectory()) foot = unpacked;
             File target = new File(work, "foot");
-            if (foot.isDirectory() && !target.exists()) foot.renameTo(target);
+            if (!target.exists()) foot.renameTo(target);
             say("גרף ההליכה מוכן: " + new File(work, "foot"));
             state.setText("ההורדה הושלמה");
         }));
@@ -183,14 +185,16 @@ public final class TransitPackDesktop {
         File footZip = new File(tmp, "foot.zip");
         status.status("מוריד את גרף ההליכה");
         fetch(FOOT, footZip, p -> { });
-        unzip(footZip, new File(tmp, "unpacked"));
-        File foot = new File(tmp, "unpacked/foot");
-        if (!foot.isDirectory()) throw new IOException("foot graph missing from the download");
+        File unpacked = new File(tmp, "unpacked");
+        unzip(footZip, unpacked);
+        File foot = new File(unpacked, "foot");
+        if (!foot.isDirectory()) foot = unpacked;
+        if (!new File(foot, "nodes").isFile()) throw new IOException("foot graph missing from the download");
 
         if (!packDir.isDirectory() && !packDir.mkdirs()) throw new IOException("cannot create " + packDir);
         File footTarget = new File(packDir, "foot");
         if (footTarget.exists()) deleteTree(footTarget);
-        copyTree(foot, footTarget);
+        copyGraph(foot, footTarget);
         File timetable = new File(packDir, "timetable.sqlite");
         if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace " + timetable);
 
@@ -251,6 +255,23 @@ public final class TransitPackDesktop {
                 }
                 Files.copy(in, out.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+        }
+    }
+
+    /** The pack carries only the graph files the reader expects; the release zip
+     * also ships a human-readable properties.txt that must not be copied. */
+    private static final java.util.Set<String> GRAPH = java.util.Set.of(
+            "nodes", "edges", "properties", "location_index", "geometry",
+            "edgekv_keys", "edgekv_vals", "nodes_ch_foot", "shortcuts_foot", "turn_costs");
+
+    static void copyGraph(File from, File to) throws IOException {
+        if (!to.isDirectory() && !to.mkdirs()) throw new IOException("cannot create " + to);
+        File[] children = from.listFiles();
+        if (children == null) throw new IOException("cannot list " + from);
+        for (File child : children) {
+            if (!child.isFile() || !GRAPH.contains(child.getName())) continue;
+            Files.copy(child.toPath(), new File(to, child.getName()).toPath(),
+                    StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
