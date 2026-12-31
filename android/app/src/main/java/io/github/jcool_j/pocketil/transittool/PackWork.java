@@ -39,58 +39,79 @@ final class PackWork {
         void update(String text);
     }
 
-    /** Builds the pack and returns the zip that PocketIL imports. */
+    /** Builds the pack and returns the zip that PocketIL imports.
+     *
+     * Nothing is thrown away on a failed attempt: the walking graph stays cached
+     * and a finished build is kept, so a retry does not spend the user's data on
+     * the same two downloads. The ministry feed is deleted as soon as it is read. */
     static File build(Context context, Status status) throws Exception {
         File work = new File(context.getExternalFilesDir(null), "build");
-        deleteTree(work);
         if (!work.isDirectory() && !work.mkdirs()) throw new IOException("cannot create " + work);
-
-        File feed = new File(work, "feed.zip");
-        status.update("מוריד את נתוני משרד התחבורה (כ-150MB)");
-        download(FEED, feed);
-
-        File footZip = new File(work, "foot.zip");
-        status.update("מוריד את גרף ההליכה (כ-64MB)");
-        download(FOOT, footZip);
-
-        File unpacked = new File(work, "graph");
-        unzip(footZip, unpacked);
-        File graph = new File(unpacked, "foot");
-        if (!graph.isDirectory()) graph = unpacked;
-        if (!new File(graph, "nodes").isFile()) throw new IOException("invalid walking graph");
-
         File pack = new File(work, "pack");
-        if (!pack.isDirectory() && !pack.mkdirs()) throw new IOException("cannot create " + pack);
-        File footDir = new File(pack, "foot");
-        if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
-        File[] files = graph.listFiles();
-        if (files == null) throw new IOException("cannot list the walking graph");
-        for (File f : files) {
-            if (f.isFile() && GRAPH.contains(f.getName())) copy(f, new File(footDir, f.getName()));
-        }
+        File footZip = new File(work, "foot.zip");
+        File feed = new File(work, "feed.zip");
+        File info = new File(work, "build.txt");
 
-        File timetable = new File(pack, "timetable.sqlite");
-        if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace the timetable");
-        status.update("בונה את לוח הזמנים, המחירים והגיאומטריה");
-        SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(timetable, null);
-        TransitPackBuilder.Pack result;
-        try {
-            db.beginTransaction();
-            result = TransitPackBuilder.build(feed, new AndroidDb(db), pack, status::update);
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-            db.close();
+        if (!new File(pack, "timetable.sqlite").isFile()) {
+            if (!footZip.isFile()) {
+                status.update("מוריד את גרף ההליכה (כ-64MB)");
+                download(FOOT, footZip);
+            }
+            File graph = new File(work, "graph");
+            if (!new File(graph, "nodes").isFile()) {
+                if (graph.isDirectory()) deleteTree(graph);
+                unzip(footZip, graph);
+                File nested = new File(graph, "foot");
+                if (nested.isDirectory()) graph = nested;
+            }
+            File footDir = new File(pack, "foot");
+            if (!footDir.isDirectory() && !footDir.mkdirs()) throw new IOException("cannot create " + footDir);
+            File[] files = graph.listFiles();
+            if (files == null) throw new IOException("cannot list the walking graph");
+            for (File f : files) {
+                if (f.isFile() && GRAPH.contains(f.getName())) copy(f, new File(footDir, f.getName()));
+            }
+
+            if (!feed.isFile()) {
+                status.update("מוריד את נתוני משרד התחבורה (כ-150MB)");
+                download(FEED, feed);
+            }
+            status.update("בונה את לוח הזמנים, המחירים והגיאומטריה");
+            File timetable = new File(pack, "timetable.sqlite");
+            if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace the timetable");
+            SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(timetable, null);
+            TransitPackBuilder.Pack result;
+            try {
+                db.beginTransaction();
+                result = TransitPackBuilder.build(feed, new AndroidDb(db), pack, status::update);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+                db.close();
+            }
+            java.nio.file.Files.write(info.toPath(),
+                    (result.firstDay + " " + result.lastDay + " " + result.stops)
+                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         }
+        feed.delete();
+
+        // Android leaves a journal next to the database; the pack format has no
+        // room for it and would reject the directory.
+        for (String sidecar : new String[]{"-journal", "-wal", "-shm"}) {
+            new File(pack, "timetable.sqlite" + sidecar).delete();
+        }
+        String[] parts = info.isFile() ? new String(java.nio.file.Files.readAllBytes(info.toPath()),
+                java.nio.charset.StandardCharsets.US_ASCII).trim().split(" ") : new String[0];
+        if (parts.length != 3) throw new IOException("the build record is missing");
         status.update("חותם את החבילה");
-        TransitPackBuilder.seal(pack, result.firstDay, result.lastDay, result.stops);
+        TransitPackBuilder.seal(pack, parts[0], parts[1], Long.parseLong(parts[2]));
 
         File zip = new File(work, "pocketil-transit-pack.zip");
         status.update("אורז לקובץ אחד לייבוא");
+        if (zip.exists()) zip.delete();
         zipFolder(pack, zip);
-        deleteTree(feed);
-        deleteTree(footZip);
-        deleteTree(unpacked);
+        info.delete();
+        deleteTree(pack);
         return zip;
     }
 
