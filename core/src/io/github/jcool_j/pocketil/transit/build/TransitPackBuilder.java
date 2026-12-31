@@ -14,12 +14,12 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.TimeZone;
+import java.time.format.DateTimeFormatter;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -199,6 +199,8 @@ public final class TransitPackBuilder {
             HashMap<String, Integer> serviceIdx = new HashMap<>();
             List<String> serviceIds = new ArrayList<>();
             final ArrayList<int[]> pairs = new ArrayList<>();
+            // Published date ranges include quiet days at both edges.
+            final int[] coverage = {Integer.MAX_VALUE, Integer.MIN_VALUE};
             readCsv(zf, "calendar.txt", (row, header) -> {
                 String sid = at(row, header, "service_id");
                 if (sid == null || sid.isEmpty()) return;
@@ -214,6 +216,8 @@ public final class TransitPackBuilder {
                 long end = ymd(at(row, header, "end_date"));
                 if (start < 0 || end < start || end - start > 99)
                     throw new IOException("Invalid or unsupported calendar coverage");
+                coverage[0] = Math.min(coverage[0], (int) start);
+                coverage[1] = Math.max(coverage[1], (int) end);
                 for (long d = start; d <= end; d++) {
                     int dow = isoWeekday((int) d);
                     if (flags[dow - 1] == 1) pairs.add(new int[]{si, (int) d});
@@ -232,7 +236,10 @@ public final class TransitPackBuilder {
                     String sid = at(row, header, "service_id");
                     long date = ymd(at(row, header, "date"));
                     String type = at(row, header, "exception_type");
-                    if (sid == null || sid.isEmpty() || date < 0) return;
+                    if (sid == null || sid.isEmpty() || date < 0 || !("1".equals(type) || "2".equals(type)))
+                        throw new IOException("Invalid service exception");
+                    coverage[0] = Math.min(coverage[0], (int) date);
+                    coverage[1] = Math.max(coverage[1], (int) date);
                     Integer si = serviceIdx.get(sid);
                     if (si == null) {
                         si = serviceIds.size();
@@ -248,10 +255,10 @@ public final class TransitPackBuilder {
             }
             // A cancellation at either edge still belongs to the published
             // window. Never substitute stale weekday service on that day.
-            int first = Integer.MAX_VALUE, last = Integer.MIN_VALUE;
-            for (int[] pair : pairs) {
-                first = Math.min(first, pair[1]);
-                last = Math.max(last, pair[1]);
+            int first = coverage[0], last = coverage[1];
+            for (int[] pair : added) {
+                if (removed.contains((long) pair[0] * 100_000_000L + pair[1]))
+                    throw new IOException("Contradictory service exceptions");
             }
             pairs.removeIf(pair -> removed.contains((long) pair[0] * 100_000_000L + pair[1]));
             pairs.addAll(added);
@@ -729,6 +736,8 @@ public final class TransitPackBuilder {
             if (c < 0 || c > 9) return -1;
             h = h * 10 + c;
         }
+        for (int i = to - 5; i < to; i++)
+            if (i != to - 3 && (b[i] < '0' || b[i] > '9')) return -1;
         int m = (b[to - 5] - '0') * 10 + (b[to - 4] - '0');
         int s = (b[to - 2] - '0') * 10 + (b[to - 1] - '0');
         if (m < 0 || m > 59 || s < 0 || s > 59) return -1;
@@ -755,25 +764,15 @@ public final class TransitPackBuilder {
     static long ymd(String s) {
         if (s == null || s.length() != 8) return -1;
         try {
-            int y = Integer.parseInt(s.substring(0, 4));
-            int m = Integer.parseInt(s.substring(4, 6));
-            int d = Integer.parseInt(s.substring(6, 8));
-            Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-            c.clear();
-            c.setLenient(false);
-            c.set(y, m - 1, d);
-            return c.getTimeInMillis() / 86400000L;
-        } catch (Exception e) {
+            // ISO chronology regardless of the device locale or default time zone.
+            return LocalDate.parse(s, DateTimeFormatter.BASIC_ISO_DATE).toEpochDay();
+        } catch (java.time.DateTimeException e) {
             return -1;
         }
     }
 
     static String dayString(int days) {
-        Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-        c.clear();
-        c.setTimeInMillis(days * 86400000L);
-        return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR),
-                c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+        return LocalDate.ofEpochDay(days).toString();
     }
 
     static int isoWeekday(int days) {

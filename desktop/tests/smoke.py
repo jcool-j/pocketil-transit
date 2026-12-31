@@ -56,7 +56,30 @@ def main():
                 assert database.execute("SELECT last_arrival FROM trips").fetchone() == (86700,)
             finally:
                 database.close()
+        # Quiet Sundays at the coverage edge must not be treated as expired.
+        with ZipFile(home / "feed.zip", "w") as feed:
+            for name, data in FEED.items():
+                if name == "calendar_dates":
+                    continue
+                if name == "calendar":
+                    data = data.replace(",1,20261228", ",0,20261228")
+                feed.writestr(name + ".txt", data)
+        subprocess.run(cli[:1] + ["-Duser.language=th", "-Duser.country=TH",
+                                    "-Duser.timezone=Pacific/Honolulu"] + cli[1:], cwd=home, check=True)
+        with ZipFile(export) as archive:
+            assert archive.read("generation.manifest").splitlines()[2] == b"coverage 2026-12-28 2027-01-03"
         original = export.read_bytes()
+        for bad in ("S,20270230,2", "S,20270103,1\nS,20270103,2", "S,20270103,7"):
+            with ZipFile(home / "feed.zip", "w") as feed:
+                for name, data in FEED.items():
+                    if name == "calendar_dates":
+                        data = "service_id,date,exception_type\n" + bad + "\n"
+                    feed.writestr(name + ".txt", data)
+            assert subprocess.run(cli, cwd=home, capture_output=True).returncode != 0
+            assert export.read_bytes() == original
+        with ZipFile(home / "feed.zip", "w") as feed:
+            for name, data in FEED.items():
+                feed.writestr(name + ".txt", data)
         with ZipFile(home / "foot.zip", "w") as graph:
             graph.writestr("nodes", "partial")
         assert subprocess.run(cli, cwd=home, capture_output=True).returncode != 0
