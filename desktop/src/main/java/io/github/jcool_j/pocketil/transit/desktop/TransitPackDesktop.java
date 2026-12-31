@@ -47,6 +47,7 @@ import javax.swing.UIManager;
  * headless build into that folder.
  */
 public final class TransitPackDesktop {
+    private static final String PACK_ZIP = "pocketil-transit-pack.zip";
 
     static final String FEED = "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip";
     static final String FOOT = "https://github.com/jcool-j/pocketil-transit/releases/download/foot-latest/foot.zip";
@@ -97,9 +98,9 @@ public final class TransitPackDesktop {
         }));
         open.addActionListener(e -> {
             try {
-                File pack = new File(work, "pack");
-                if (!pack.isDirectory()) throw new IllegalStateException("החבילה עוד לא נבנתה");
-                if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(pack);
+                File pack = new File(work, PACK_ZIP);
+                if (!pack.isFile()) throw new IllegalStateException("החבילה עוד לא נבנתה");
+                if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(pack.getParentFile());
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(null, ex.getMessage(), "שגיאה", JOptionPane.ERROR_MESSAGE);
             }
@@ -209,11 +210,49 @@ public final class TransitPackDesktop {
         }
         status.status("חותם את החבילה");
         String sha = TransitPackBuilder.seal(packDir, pack.firstDay, pack.lastDay, pack.stops);
-        return "החבילה מוכנה ב-" + packDir + "\n"
+        // PocketIL imports one file, not a folder: the pack goes out as a zip whose
+        // entries sit at the root, which is what the app's import reads.
+        status.status("אורז לקובץ אחד לייבוא");
+        File zipOut = new File(packDir.getParentFile(), PACK_ZIP);
+        if (zipOut.exists() && !zipOut.delete()) throw new IOException("cannot replace " + zipOut);
+        zipFolder(packDir, zipOut);
+        return "החבילה מוכנה: " + zipOut + "\n"
                 + "תקופת תוקף: " + pack.firstDay + " עד " + pack.lastDay + "\n"
                 + "נסיעות: " + pack.trips + ", תחנות: " + pack.stops + ", קווים: " + pack.routes + "\n"
                 + "generation.manifest SHA-256: " + sha + "\n"
-                + "כעת אפשר להעביר את התיקייה לטלפון ולייבא אותה ב-PocketIL: הגדרות · ניווט ותחבורה ציבורית · ייבוא.";
+                + "מעבירים את הקובץ לטלפון ומייבאים אותו ב-PocketIL: הגדרות · ניווט ותחבורה ציבורית · ייבוא.";
+    }
+
+    /** The pack as the single file PocketIL imports, entries at the root. */
+    static void zipFolder(File dir, File zip) throws IOException {
+        try (java.util.zip.ZipOutputStream out =
+                     new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(zip))) {
+            File[] children = dir.listFiles();
+            if (children == null) throw new IOException("cannot list " + dir);
+            java.util.Arrays.sort(children, java.util.Comparator.comparing(File::getName));
+            for (File child : children) {
+                if (child.isDirectory()) {
+                    File[] nested = child.listFiles();
+                    if (nested == null) throw new IOException("cannot list " + child);
+                    java.util.Arrays.sort(nested, java.util.Comparator.comparing(File::getName));
+                    for (File file : nested) {
+                        put(out, child.getName() + "/" + file.getName(), file);
+                    }
+                } else {
+                    put(out, child.getName(), child);
+                }
+            }
+        }
+    }
+
+    private static void put(java.util.zip.ZipOutputStream out, String name, File file) throws IOException {
+        out.putNextEntry(new java.util.zip.ZipEntry(name));
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+            byte[] buffer = new byte[1 << 16];
+            int count;
+            while ((count = in.read(buffer)) > 0) out.write(buffer, 0, count);
+        }
+        out.closeEntry();
     }
 
     static void fetch(String url, File target, Consumer<Integer> percent) throws IOException {
