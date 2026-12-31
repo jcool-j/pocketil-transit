@@ -209,6 +209,35 @@ public final class TransitPackBuilder {
                 }
             });
 
+            // ---- calendar_dates -> exceptions. The ministry feed keeps holidays and
+            // special days here, not in calendar.txt: a service that calendar.txt says
+            // runs on a weekday can be removed for a holiday, and a service can be
+            // added for a single date. Without this the pack runs the weekday service
+            // on days the ministry cancelled it.
+            final HashSet<Long> removed = new HashSet<>();
+            final ArrayList<int[]> added = new ArrayList<>();
+            if (zf.getEntry("calendar_dates.txt") != null) {
+                readCsv(zf, "calendar_dates.txt", (row, header) -> {
+                    String sid = at(row, header, "service_id");
+                    long date = ymd(at(row, header, "date"));
+                    String type = at(row, header, "exception_type");
+                    if (sid == null || sid.isEmpty() || date < 0) return;
+                    Integer si = serviceIdx.get(sid);
+                    if (si == null) {
+                        si = serviceIds.size();
+                        serviceIdx.put(sid, si);
+                        serviceIds.add(sid);
+                    }
+                    if ("2".equals(type)) {
+                        removed.add(si.longValue() * 100_000_000L + date);
+                    } else if ("1".equals(type)) {
+                        added.add(new int[]{si, (int) date});
+                    }
+                });
+            }
+            pairs.removeIf(pair -> removed.contains((long) pair[0] * 100_000_000L + pair[1]));
+            pairs.addAll(added);
+
             // ---- trips (columns: route_id, service_id, trip_id, headsign, direction_id, shape_id, ...)
             IntTable tripIds = new IntTable(1 << 20);
             final ArrayList<String> tripSource = new ArrayList<>();
@@ -256,6 +285,17 @@ public final class TransitPackBuilder {
             for (int i = 0; i < order.length; i++) order[i] = i;
             Arrays.sort(order, (a, b) -> day[a] != day[b]
                     ? Integer.compare(day[a], day[b]) : Integer.compare(svc[a], svc[b]));
+            // An added exception can repeat a pair calendar.txt already lists.
+            boolean[] keep = new boolean[order.length];
+            int kept = 0, prevDay = Integer.MIN_VALUE, prevSvc = Integer.MIN_VALUE;
+            for (int i = 0; i < order.length; i++) {
+                int at = order[i];
+                if (day[at] == prevDay && svc[at] == prevSvc) continue;
+                keep[i] = true;
+                kept++;
+                prevDay = day[at];
+                prevSvc = svc[at];
+            }
 
             int first = Integer.MAX_VALUE, last = Integer.MIN_VALUE;
             HashSet<Integer> regular = new HashSet<>();
@@ -266,7 +306,7 @@ public final class TransitPackBuilder {
             }
             r.firstDay = dayString(first);
             r.lastDay = dayString(last);
-            r.dateService = pairs.size();
+            r.dateService = kept;
             r.regularDays = regular.size();
 
             db.begin();
@@ -286,6 +326,7 @@ public final class TransitPackBuilder {
             }
             st = db.prepare("INSERT INTO date_service VALUES(?,?)");
             for (int i = 0; i < order.length; i++) {
+                if (!keep[i]) continue;
                 st.clear();
                 st.bindString(1, dayString(day[order[i]]));
                 st.bindString(2, serviceIds.get(svc[order[i]]));
