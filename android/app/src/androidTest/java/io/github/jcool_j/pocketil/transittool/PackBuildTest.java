@@ -39,6 +39,12 @@ public final class PackBuildTest {
     @Test
     public void buildsThePackOnTheDevice() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        // Simulate a process death midway through writing the resume marker.
+        File work = new File(context.getExternalFilesDir(null), "build");
+        File incomplete = new File(work, "pack");
+        assertTrue(incomplete.isDirectory() || incomplete.mkdirs());
+        java.nio.file.Files.write(new File(work, "build.txt").toPath(), new byte[]{'2', '0'});
+        java.nio.file.Files.write(new File(incomplete, "timetable.sqlite").toPath(), new byte[]{0});
         List<String> phases = new ArrayList<>();
         final long started = System.currentTimeMillis();
         final long[] peakHeap = {0};
@@ -56,6 +62,9 @@ public final class PackBuildTest {
             Log.i(TAG, line);
             System.out.println("TOOL " + line);
         });
+        assertTrue("retry did not detect the interrupted build",
+                phases.stream().anyMatch(line -> line.contains("נקטעה")));
+        assertTrue("cannot reopen export after restarting the activity", zip.equals(PackWork.previousExport(context)));
         long elapsed = System.currentTimeMillis() - started;
         for (String line : phases) System.out.println("TOOL " + line);
         System.out.println("TOOL build: " + elapsed / 1000 + "s total, peak heap " + peakHeap[0] / (1024 * 1024) + "MB");

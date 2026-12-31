@@ -1,2 +1,4 @@
 android/app/build/
 android/.gradle/
+desktop/target/
+android/local.properties

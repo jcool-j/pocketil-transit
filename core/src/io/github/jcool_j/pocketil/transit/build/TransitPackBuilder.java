@@ -212,7 +212,8 @@ public final class TransitPackBuilder {
                 for (int k = 0; k < 7; k++) flags[k] = "1".equals(at(row, header, WEEKDAYS[k])) ? 1 : 0;
                 long start = ymd(at(row, header, "start_date"));
                 long end = ymd(at(row, header, "end_date"));
-                if (start < 0 || end < start) return;
+                if (start < 0 || end < start || end - start > 99)
+                    throw new IOException("Invalid or unsupported calendar coverage");
                 for (long d = start; d <= end; d++) {
                     int dow = isoWeekday((int) d);
                     if (flags[dow - 1] == 1) pairs.add(new int[]{si, (int) d});
@@ -244,6 +245,13 @@ public final class TransitPackBuilder {
                         added.add(new int[]{si, (int) date});
                     }
                 });
+            }
+            // A cancellation at either edge still belongs to the published
+            // window. Never substitute stale weekday service on that day.
+            int first = Integer.MAX_VALUE, last = Integer.MIN_VALUE;
+            for (int[] pair : pairs) {
+                first = Math.min(first, pair[1]);
+                last = Math.max(last, pair[1]);
             }
             pairs.removeIf(pair -> removed.contains((long) pair[0] * 100_000_000L + pair[1]));
             pairs.addAll(added);
@@ -313,13 +321,16 @@ public final class TransitPackBuilder {
                 prevSvc = svc[at];
             }
 
-            int first = Integer.MAX_VALUE, last = Integer.MIN_VALUE;
             HashSet<Integer> regular = new HashSet<>();
             for (int d : day) {
                 if (d < first) first = d;
                 if (d > last) last = d;
                 regular.add(d);
             }
+            if (kept == 0 || last - first > 99) throw new IOException("Empty or unsupported service coverage");
+            // An exceptional timetable is not a regular weekday for estimates.
+            for (long key : removed) regular.remove((int) (key % 100_000_000L));
+            for (int[] pair : added) regular.remove(pair[1]);
             r.firstDay = dayString(first);
             r.lastDay = dayString(last);
             r.dateService = kept;
@@ -495,6 +506,8 @@ public final class TransitPackBuilder {
             db.commit();
             r.parseSec = secs(t);
             r.trips = tripsWritten[0];
+            if (r.trips == 0 || r.stops < 2 || r.stops > 1_000_000 || r.routes == 0)
+                throw new IOException("The feed has no usable timetable");
             r.patterns = patterns.count;
             r.stopTimes = stopRowCount[0];
 
@@ -747,6 +760,7 @@ public final class TransitPackBuilder {
             int d = Integer.parseInt(s.substring(6, 8));
             Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
             c.clear();
+            c.setLenient(false);
             c.set(y, m - 1, d);
             return c.getTimeInMillis() / 86400000L;
         } catch (Exception e) {
@@ -1354,6 +1368,24 @@ public final class TransitPackBuilder {
      */
     public static String sealAndZip(File folder, File zip, String firstDay, String lastDay, long stops,
                                     int level) throws Exception {
+        // A failed build must not truncate an earlier export or expose a partial ZIP.
+        File part = File.createTempFile("transit-", ".part", zip.getAbsoluteFile().getParentFile());
+        try {
+            String digest = writeArchive(folder, part, firstDay, lastDay, stops, level);
+            try {
+                java.nio.file.Files.move(part.toPath(), zip.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                java.nio.file.Files.move(part.toPath(), zip.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            return digest;
+        } finally {
+            part.delete();
+        }
+    }
+
+    private static String writeArchive(File folder, File zip, String firstDay, String lastDay, long stops,
+                                       int level) throws Exception {
         ArrayList<String> paths = packPaths(folder);
         StringBuilder text = manifestHeader(firstDay, lastDay, stops);
         java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
@@ -1387,7 +1419,7 @@ public final class TransitPackBuilder {
     }
 
     /** The pack's own files, in manifest order, after checking that nothing else is there. */
-    private static ArrayList<String> packPaths(File folder) throws IOException {
+    public static ArrayList<String> packPaths(File folder) throws IOException {
         HashSet<String> names = new HashSet<>();
         File[] children = folder.listFiles();
         if (children == null) throw new IOException("cannot list pack directory");

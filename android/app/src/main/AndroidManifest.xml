@@ -2,10 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Only for the pre-Android-10 fallback that writes the zip into Downloads. -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
-
     <application
         android:label="PocketIL transit tool"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"

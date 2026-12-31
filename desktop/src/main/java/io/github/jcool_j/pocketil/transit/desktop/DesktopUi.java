@@ -29,15 +29,22 @@ import javax.swing.JTextArea;
  */
 final class DesktopUi {
 
-    static final Color SURFACE = new Color(0xFFFFFF);
-    static final Color MENU_SURFACE = new Color(0xF1F5F7);
-    static final Color TEXT_PRIMARY = new Color(0x19282E);
-    static final Color TEXT_SECONDARY = new Color(0x4C5D63);
-    static final Color HAIRLINE = new Color(0xDBE3E6);
-    static final Color ACCENT = new Color(0x006273);
-    static final Color ON_ACCENT = new Color(0xFFFFFF);
-    static final Color ACCENT_SURFACE = new Color(0xC8EFF5);
-    static final Color DESTRUCTIVE = new Color(0xB3261E);
+    private static boolean dark() {
+        String setting = System.getProperty("pocketil.dark");
+        if (setting != null) return Boolean.parseBoolean(setting);
+        Color background = javax.swing.UIManager.getColor("Panel.background");
+        return background != null && background.getRed() + background.getGreen() + background.getBlue() < 384;
+    }
+    private static final boolean DARK = dark();
+    static final Color SURFACE = new Color(DARK ? 0x1C252B : 0xFFFFFF);
+    static final Color MENU_SURFACE = new Color(DARK ? 0x1C252B : 0xF1F5F7);
+    static final Color TEXT_PRIMARY = new Color(DARK ? 0xE9F1F4 : 0x19282E);
+    static final Color TEXT_SECONDARY = new Color(DARK ? 0xBBCBD1 : 0x4C5D63);
+    static final Color HAIRLINE = new Color(DARK ? 0x414E55 : 0xDBE3E6);
+    static final Color ACCENT = new Color(DARK ? 0x85DAE9 : 0x006273);
+    static final Color ON_ACCENT = new Color(DARK ? 0x85DAE9 : 0xFFFFFF);
+    static final Color ACCENT_SURFACE = new Color(DARK ? 0x1C252B : 0xC8EFF5);
+    static final Color DESTRUCTIVE = new Color(DARK ? 0xFFB4AB : 0xB3261E);
 
     final Font regular;
     final Font medium;

@@ -7,6 +7,10 @@ import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.zip.ZipFile;
 import android.provider.MediaStore;
 
 import io.github.jcool_j.pocketil.transit.build.AndroidDb;
@@ -34,32 +38,63 @@ final class PackWork {
     static final String FEED = "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip";
     static final String FOOT = "https://github.com/jcool-j/pocketil-transit/releases/download/foot-latest/foot.zip";
 
-    private static final Set<String> GRAPH = Set.of("nodes", "edges", "properties", "location_index",
-            "geometry", "edgekv_keys", "edgekv_vals", "nodes_ch_foot", "shortcuts_foot", "turn_costs");
+    private static final Set<String> GRAPH = new HashSet<>(Arrays.asList("nodes", "edges", "properties", "location_index",
+            "geometry", "edgekv_keys", "edgekv_vals", "nodes_ch_foot", "shortcuts_foot", "turn_costs"));
 
     interface Status {
         void update(String text);
     }
 
-    /** Builds the pack and returns the zip that PocketIL imports.
-     *
-     * Nothing is thrown away on a failed attempt: the walking graph stays cached
-     * and a finished build is kept, so a retry does not spend the user's data on
-     * the same two downloads. The ministry feed is deleted as soon as it is read. */
-    static File build(Context context, Status status) throws Exception {
-        File work = new File(context.getExternalFilesDir(null), "build");
+    private static final String EXPORT = "pocketil-transit-pack.zip";
+
+    static File previousExport(Context context) {
+        File base = context.getExternalFilesDir(null);
+        if (base == null) return null;
+        File file = new File(base, "build/" + EXPORT);
+        try (ZipFile zip = new ZipFile(file)) {
+            return zip.getEntry("generation.manifest") != null ? file : null;
+        } catch (IOException invalid) {
+            return null;
+        }
+    }
+
+    // Interrupted writes and stale records must not permanently trap Retry.
+    static String[] resumeRecord(File info, File pack) throws IOException {
+        if (!info.isFile() || info.length() > 2048) return null;
+        String[] parts = new String(Files.readAllBytes(info.toPath()),
+                java.nio.charset.StandardCharsets.US_ASCII).split(" ");
+        if (parts.length != 4 || !parts[2].matches("[1-9][0-9]{0,6}")) return null;
+        try {
+            long days = java.time.LocalDate.parse(parts[1]).toEpochDay()
+                    - java.time.LocalDate.parse(parts[0]).toEpochDay();
+            if (days < 0 || days > 99 || !parts[3].equals(componentSizes(pack))) return null;
+        } catch (java.time.DateTimeException | IOException invalid) {
+            return null;
+        }
+        return parts;
+    }
+
+    private static String componentSizes(File pack) throws IOException {
+        StringBuilder sizes = new StringBuilder();
+        for (String name : TransitPackBuilder.packPaths(pack)) {
+            File f = new File(pack, name);
+            if (!f.isFile()) throw new IOException("Incomplete pack");
+            sizes.append(name).append('=').append(f.length()).append(',');
+        }
+        return sizes.toString();
+    }
+
+    static synchronized File build(Context context, Status status) throws Exception {
+        File base = context.getExternalFilesDir(null);
+        if (base == null) throw new IOException("האחסון אינו זמין");
+        File work = new File(base, "build");
         if (!work.isDirectory() && !work.mkdirs()) throw new IOException("cannot create " + work);
         File pack = new File(work, "pack");
         File footZip = new File(work, "foot.zip");
         File feed = new File(work, "feed.zip");
         File info = new File(work, "build.txt");
-
-        // A build that was interrupted leaves a timetable but no build record. That
-        // state used to fail forever with "the build record is missing"; a build that
-        // never finished is simply started again from a clean pack directory.
-        if (new File(pack, "timetable.sqlite").isFile() && !info.isFile()) {
-            deleteTree(pack);
-        }
+        File[] interrupted = work.listFiles((dir, name) -> name.startsWith("transit-") && name.endsWith(".part"));
+        if (interrupted != null) for (File part : interrupted) part.delete();
         // An earlier version unpacked the graph next to the pack and left it there.
         deleteTree(new File(work, "graph"));
 
@@ -74,38 +109,26 @@ final class PackWork {
             if (!target.isFile() && source.isFile()) copy(source, target);
         }
 
-        // build.txt is written only once a build finished, so it - not the timetable -
-        // is what says a pack can be reused. A run that died half way used to leave a
-        // timetable behind that every later attempt then trusted, and the app could
-        // never finish a build again without its data being cleared.
-        if (!info.isFile()) {
+        String[] parts = resumeRecord(info, pack);
+        if (parts == null) {
+            if (pack.exists() || info.exists()) status.update("הבנייה הקודמת נקטעה. מתחילים מחדש");
             deleteTree(pack);
             info.delete();
             try {
                 buildPack(pack, footZip, feed, info, status);
+                parts = resumeRecord(info, pack);
+                if (parts == null) throw new IOException("רישום הבנייה אינו תקין");
             } catch (Throwable failure) {
                 deleteTree(pack);
                 info.delete();
                 throw failure;
             }
+        } else {
+            status.update("ממשיך באריזת החבילה מהבנייה הקודמת");
         }
         feed.delete();
-
-        String[] parts = new String(java.nio.file.Files.readAllBytes(info.toPath()),
-                java.nio.charset.StandardCharsets.US_ASCII).trim().split(" ");
-        if (parts.length != 3) throw new IOException("the build record is missing");
-        // Android leaves a journal next to the database; the pack format has no
-        // room for it and would reject the directory.
-        for (String sidecar : new String[]{"-journal", "-wal", "-shm"}) {
-            new File(pack, "timetable.sqlite" + sidecar).delete();
-        }
-
-        File zip = new File(work, "pocketil-transit-pack.zip");
-        status.update("חותם את החבילה ואורז אותה לקובץ אחד");
-        if (zip.exists() && !zip.delete()) throw new IOException("cannot replace " + zip);
-        // Sealed and packed in one pass: the pack used to be read once to hash it and
-        // again to zip it. Level 1 because the zip is imported straight away and the
-        // slow deflate of the 126MB walking graph costs more time than it saves bytes.
+        File zip = new File(work, EXPORT);
+        status.update("בודק ואורז את החבילה לקובץ אחד");
         TransitPackBuilder.sealAndZip(pack, zip, parts[0], parts[1], Long.parseLong(parts[2]), 1);
         info.delete();
         deleteTree(pack);
@@ -124,7 +147,15 @@ final class PackWork {
             // Unpacked straight into the pack. Unpacking into a second folder and then
             // copying the graph across wrote and read 126MB twice on the phone.
             status.update("פותח את גרף ההליכה");
-            unzip(footZip, pack, GRAPH);
+            try {
+                unzip(footZip, pack, GRAPH);
+                for (String name : GRAPH)
+                    if (!"turn_costs".equals(name) && !new File(footDir, name).isFile())
+                        throw new IOException("גרף ההליכה אינו שלם");
+            } catch (IOException invalid) {
+                footZip.delete();
+                throw invalid;
+            }
         }
 
         if (!feed.isFile()) {
@@ -140,7 +171,12 @@ final class PackWork {
             AndroidDb adapter = new AndroidDb(db);
             db.beginTransaction();
             try {
-                result = TransitPackBuilder.build(feed, adapter, pack, status::update);
+                try {
+                    result = TransitPackBuilder.build(feed, adapter, pack, status::update);
+                } catch (IOException invalid) {
+                    feed.delete();
+                    throw invalid;
+                }
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
@@ -153,8 +189,10 @@ final class PackWork {
         }
         // The feed has been read; it does not stay on the phone for a retry.
         feed.delete();
-        java.nio.file.Files.write(info.toPath(),
-                (result.firstDay + " " + result.lastDay + " " + result.stops)
+        for (String sidecar : new String[]{"-journal", "-wal", "-shm"})
+            new File(pack, "timetable.sqlite" + sidecar).delete();
+        Files.write(info.toPath(),
+                (result.firstDay + " " + result.lastDay + " " + result.stops + " " + componentSizes(pack))
                         .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     }
 
@@ -166,17 +204,29 @@ final class PackWork {
             values.put(MediaStore.Downloads.DISPLAY_NAME, zip.getName());
             values.put(MediaStore.Downloads.MIME_TYPE, "application/zip");
             values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
             Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             if (uri == null) throw new IOException("cannot create the download entry");
-            try (InputStream in = new FileInputStream(zip); OutputStream out = resolver.openOutputStream(uri)) {
-                if (out == null) throw new IOException("cannot write the download");
-                copy(in, out);
+            try {
+                save(context, zip, uri);
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                if (resolver.update(uri, values, null, null) != 1) throw new IOException("לא ניתן להשלים שמירה");
+                return "הקובץ נשמר בהורדות: " + zip.getName();
+            } catch (IOException | RuntimeException failure) {
+                resolver.delete(uri, null, null);
+                throw failure;
             }
-            return "הקובץ נשמר בהורדות: " + zip.getName();
         }
-        File target = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), zip.getName());
-        copy(zip, target);
-        return "הקובץ נשמר ב-" + target;
+        throw new IOException("יש לבחור קובץ לשמירה");
+    }
+
+    static void save(Context context, File zip, Uri uri) throws IOException {
+        try (InputStream in = new FileInputStream(zip);
+             OutputStream out = context.getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) throw new IOException("cannot write the download");
+            copy(in, out);
+        }
     }
 
     /** Downloads to a temporary name and only then takes the target's place, so a
