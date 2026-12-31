@@ -53,6 +53,12 @@ final class PackWork {
         File feed = new File(work, "feed.zip");
         File info = new File(work, "build.txt");
 
+        // A build that was interrupted leaves a timetable but no build record. That
+        // state used to fail forever with "the build record is missing"; a build that
+        // never finished is simply started again from a clean pack directory.
+        if (new File(pack, "timetable.sqlite").isFile() && !info.isFile()) {
+            deleteTree(pack);
+        }
         if (!new File(pack, "timetable.sqlite").isFile()) {
             if (!footZip.isFile()) {
                 status.update("מוריד את גרף ההליכה (כ-64MB)");
