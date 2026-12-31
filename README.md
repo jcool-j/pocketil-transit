@@ -29,7 +29,9 @@ The walking graph is published as a release asset by `.github/workflows/foot-gra
   on a desktop JVM against an independently written Python reference.
 - `graph/` - builds the OpenStreetMap pedestrian graph with GraphHopper.
 - `docs/FORMAT.md` - the pack format and its verification rules.
-- `android/` - the standalone Android app (in progress).
+- `android/` - the standalone Android app: one screen, downloads the feed and the
+  walking graph, builds the pack on the phone and saves a zip to Downloads.
+  Release APK: [pocketil-transit-tool.apk](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.apk).
 - `desktop/` - the Windows/desktop tool: `mvn -f desktop/pom.xml package` builds
   `pocketil-transit-tool.jar`, and `pocketil-transit-tool.bat` runs it. It needs
   Java 17 or newer.
