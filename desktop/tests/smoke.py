@@ -23,6 +23,11 @@ FEED = {
 
 
 def main():
+    # Check the actual shaded artifact, including upstream license texts.
+    with ZipFile(JAR) as jar:
+        for name in ("fonts/OFL-Heebo.txt", "META-INF/maven/org.xerial/sqlite-jdbc/LICENSE",
+                     "META-INF/maven/org.xerial/sqlite-jdbc/LICENSE.zentus"):
+            assert jar.read(name).strip(), name
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
         out = home / "out with spaces"

@@ -25,6 +25,8 @@ Keep a full ZIP for first installation and recovery. On Android, after a full bu
 - [Package format](docs/FORMAT.md) and shared Java builder in `core/`. GPL-3.0 for the code. Both interfaces use [Heebo under SIL OFL 1.1](shared/assets/fonts/OFL-Heebo.txt), copied from PocketIL's UI resources.
 - The manual publication workflow runs only on main. It requires a dedicated helper signer and a matching public certificate digest. No debug APK can serve as its release input. Verify update compatibility with the previous helper before any approved publication.
 
+The desktop JAR uses [Xerial SQLite JDBC](https://github.com/xerial/sqlite-jdbc) 3.54.1.0. The CLI smoke test checks its bundled license files and the Heebo notice in the packaged JAR. Android uses its own SQLite implementation. Keep real data out of reports, including screen captures and file paths. See the [PocketIL data and attribution review](https://github.com/jcool-j/PocketIL/blob/feature/transit-guidance-validation/docs/offline-sources.md) for the separate obligations on input data, graph files and distribution.
+
 ## Android upgrade limits
 
 The helper uses a separate signing identity. An installation signed with the old debug key must be uninstalled before installing a helper signed with a different key. Save any needed ZIP to Downloads first. Uninstalling the helper clears its private workspace. Leave PocketIL itself installed.
