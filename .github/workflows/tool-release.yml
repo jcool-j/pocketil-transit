@@ -47,9 +47,13 @@ jobs:
           unset TOOL_KEYSTORE
           gradle :app:assembleRelease --no-daemon
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          certificates=$("$signer" verify --print-certs app/build/outputs/apk/release/app-release.apk)
-          actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' <<< "$certificates")
-          [[ "$actual" == "$EXPECTED_SIGNER" ]]
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          certificates=$("$signer" verify --print-certs "$apk")
+          actual=$(printf '%s\n' "$certificates" | grep -oiE '[0-9a-f]{64}' | head -1 | tr 'A-F' 'a-f' || true)
+          echo "signed apk: $apk"
+          echo "signer certificate: ${actual:-none}"
+          echo "expected certificate: $EXPECTED_SIGNER"
+          [[ "$actual" == "$EXPECTED_SIGNER" ]] || { echo "the signed helper does not carry the expected certificate"; exit 1; }
 
       - name: Build the computer tool
         run: mvn -B -q -f desktop/pom.xml package
