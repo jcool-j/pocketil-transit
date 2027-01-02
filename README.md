@@ -2,7 +2,7 @@
 
 בונים חבילת תחבורה ציבורית במכשיר או במחשב. מעבירים את קובץ ה־ZIP הסגור אל PocketIL ובוחרים **הגדרות ← ניווט ותחבורה ציבורית ← ייבוא חבילת תחבורה מקובץ**.
 
-**Obsolete public downloads · branch preview for review.** The existing [Android download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.apk) and [desktop download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.jar) predate these fixes. Use a local build to validate this branch. Neither the helper update nor PocketIL's transit feature has been released.
+**Current downloads.** The [Android download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.apk) and [desktop download](https://github.com/jcool-j/pocketil-transit/releases/download/tool-latest/pocketil-transit-tool.jar) in `tool-latest` are built from this source by the release workflow, signed with the dedicated helper key, and published only after the workflow checks that certificate (SHA-256 `42f26bf6d4567ecb9b264ce34e1017d9a06cb7701775ef27190e82b312a7f883`). Builds published before 2 January 2027 were debug-signed: save your ZIP, uninstall the old helper once, then install this one. PocketIL's own transit screens are not in a public release yet.
 
 ## Make a package
 
@@ -33,4 +33,4 @@ The helper uses a separate signing identity. An installation signed with the old
 
 מי שהתקין כלי עזר שנחתם במפתח בדיקה יצטרך לשמור את החבילה בתיקיית ההורדות ולהסיר את כלי העזר הישן לפני התקנת כלי שנחתם במפתח אחר. אין להסיר את PocketIL.
 
-The isolated helper build reads only `TRANSIT_TOOL_KEYSTORE`, `TRANSIT_TOOL_KEYSTORE_PASSWORD`, `TRANSIT_TOOL_KEY_ALIAS` and `TRANSIT_TOOL_KEY_PASSWORD`. The manual workflow expects dedicated `TOOL_*` secrets and the public `TOOL_SIGNER_SHA256` certificate digest. Identity, secure storage, backup and delivery require owner approval before provisioning. No signer is needed to run the debug checks.
+The isolated helper build reads only `TRANSIT_TOOL_KEYSTORE`, `TRANSIT_TOOL_KEYSTORE_PASSWORD`, `TRANSIT_TOOL_KEY_ALIAS` and `TRANSIT_TOOL_KEY_PASSWORD`. The manual workflow expects dedicated `TOOL_*` secrets and the public `TOOL_SIGNER_SHA256` certificate digest. The helper signer is provisioned with owner approval: the keystore and its passwords are backed up in the owner's Drive, and the digest above is the `TOOL_SIGNER_SHA256` variable the workflow checks. No signer is needed to run the debug checks.
