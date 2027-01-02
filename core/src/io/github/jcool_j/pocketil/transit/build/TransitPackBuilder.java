@@ -14,12 +14,12 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.TimeZone;
+import java.time.format.DateTimeFormatter;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -199,6 +199,8 @@ public final class TransitPackBuilder {
             HashMap<String, Integer> serviceIdx = new HashMap<>();
             List<String> serviceIds = new ArrayList<>();
             final ArrayList<int[]> pairs = new ArrayList<>();
+            // Published date ranges include quiet days at both edges.
+            final int[] coverage = {Integer.MAX_VALUE, Integer.MIN_VALUE};
             readCsv(zf, "calendar.txt", (row, header) -> {
                 String sid = at(row, header, "service_id");
                 if (sid == null || sid.isEmpty()) return;
@@ -212,7 +214,10 @@ public final class TransitPackBuilder {
                 for (int k = 0; k < 7; k++) flags[k] = "1".equals(at(row, header, WEEKDAYS[k])) ? 1 : 0;
                 long start = ymd(at(row, header, "start_date"));
                 long end = ymd(at(row, header, "end_date"));
-                if (start < 0 || end < start) return;
+                if (start < 0 || end < start || end - start > 99)
+                    throw new IOException("Invalid or unsupported calendar coverage");
+                coverage[0] = Math.min(coverage[0], (int) start);
+                coverage[1] = Math.max(coverage[1], (int) end);
                 for (long d = start; d <= end; d++) {
                     int dow = isoWeekday((int) d);
                     if (flags[dow - 1] == 1) pairs.add(new int[]{si, (int) d});
@@ -231,7 +236,10 @@ public final class TransitPackBuilder {
                     String sid = at(row, header, "service_id");
                     long date = ymd(at(row, header, "date"));
                     String type = at(row, header, "exception_type");
-                    if (sid == null || sid.isEmpty() || date < 0) return;
+                    if (sid == null || sid.isEmpty() || date < 0 || !("1".equals(type) || "2".equals(type)))
+                        throw new IOException("Invalid service exception");
+                    coverage[0] = Math.min(coverage[0], (int) date);
+                    coverage[1] = Math.max(coverage[1], (int) date);
                     Integer si = serviceIdx.get(sid);
                     if (si == null) {
                         si = serviceIds.size();
@@ -244,6 +252,13 @@ public final class TransitPackBuilder {
                         added.add(new int[]{si, (int) date});
                     }
                 });
+            }
+            // A cancellation at either edge still belongs to the published
+            // window. Never substitute stale weekday service on that day.
+            int first = coverage[0], last = coverage[1];
+            for (int[] pair : added) {
+                if (removed.contains((long) pair[0] * 100_000_000L + pair[1]))
+                    throw new IOException("Contradictory service exceptions");
             }
             pairs.removeIf(pair -> removed.contains((long) pair[0] * 100_000_000L + pair[1]));
             pairs.addAll(added);
@@ -313,13 +328,16 @@ public final class TransitPackBuilder {
                 prevSvc = svc[at];
             }
 
-            int first = Integer.MAX_VALUE, last = Integer.MIN_VALUE;
             HashSet<Integer> regular = new HashSet<>();
             for (int d : day) {
                 if (d < first) first = d;
                 if (d > last) last = d;
                 regular.add(d);
             }
+            if (kept == 0 || last - first > 99) throw new IOException("Empty or unsupported service coverage");
+            // An exceptional timetable is not a regular weekday for estimates.
+            for (long key : removed) regular.remove((int) (key % 100_000_000L));
+            for (int[] pair : added) regular.remove(pair[1]);
             r.firstDay = dayString(first);
             r.lastDay = dayString(last);
             r.dateService = kept;
@@ -495,6 +513,8 @@ public final class TransitPackBuilder {
             db.commit();
             r.parseSec = secs(t);
             r.trips = tripsWritten[0];
+            if (r.trips == 0 || r.stops < 2 || r.stops > 1_000_000 || r.routes == 0)
+                throw new IOException("The feed has no usable timetable");
             r.patterns = patterns.count;
             r.stopTimes = stopRowCount[0];
 
@@ -716,6 +736,8 @@ public final class TransitPackBuilder {
             if (c < 0 || c > 9) return -1;
             h = h * 10 + c;
         }
+        for (int i = to - 5; i < to; i++)
+            if (i != to - 3 && (b[i] < '0' || b[i] > '9')) return -1;
         int m = (b[to - 5] - '0') * 10 + (b[to - 4] - '0');
         int s = (b[to - 2] - '0') * 10 + (b[to - 1] - '0');
         if (m < 0 || m > 59 || s < 0 || s > 59) return -1;
@@ -742,24 +764,15 @@ public final class TransitPackBuilder {
     static long ymd(String s) {
         if (s == null || s.length() != 8) return -1;
         try {
-            int y = Integer.parseInt(s.substring(0, 4));
-            int m = Integer.parseInt(s.substring(4, 6));
-            int d = Integer.parseInt(s.substring(6, 8));
-            Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-            c.clear();
-            c.set(y, m - 1, d);
-            return c.getTimeInMillis() / 86400000L;
-        } catch (Exception e) {
+            // ISO chronology regardless of the device locale or default time zone.
+            return LocalDate.parse(s, DateTimeFormatter.BASIC_ISO_DATE).toEpochDay();
+        } catch (java.time.DateTimeException e) {
             return -1;
         }
     }
 
     static String dayString(int days) {
-        Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-        c.clear();
-        c.setTimeInMillis(days * 86400000L);
-        return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR),
-                c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+        return LocalDate.ofEpochDay(days).toString();
     }
 
     static int isoWeekday(int days) {
@@ -1328,7 +1341,7 @@ public final class TransitPackBuilder {
         StringBuilder text = manifestHeader(firstDay, lastDay, stops);
         for (String path : paths) {
             File f = new File(folder, path);
-            if (!f.isFile()) throw new IOException("not a regular pack file");
+            if (!f.isFile() || f.length() == 0) throw new IOException("Missing or empty pack component: " + path);
             text.append("file ").append(path).append(' ').append(f.length())
                     .append(' ').append(sha256(f)).append('\n');
         }
@@ -1354,16 +1367,84 @@ public final class TransitPackBuilder {
      */
     public static String sealAndZip(File folder, File zip, String firstDay, String lastDay, long stops,
                                     int level) throws Exception {
-        ArrayList<String> paths = packPaths(folder);
+        return sealAndZip(folder, zip, firstDay, lastDay, stops, level, null);
+    }
+
+    /** A schedule update references each exact graph component from a prior
+     * full export. PocketIL independently verifies the matching installed files. */
+    public static String sealAndZip(File folder, File zip, String firstDay, String lastDay, long stops,
+                                    int level, File previousFull) throws Exception {
+        // A failed build must not truncate an earlier export or expose a partial ZIP.
+        File part = File.createTempFile("transit-", ".part", zip.getAbsoluteFile().getParentFile());
+        try {
+            String digest = writeArchive(folder, part, firstDay, lastDay, stops, level, previousFull);
+            try {
+                java.nio.file.Files.move(part.toPath(), zip.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                java.nio.file.Files.move(part.toPath(), zip.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            return digest;
+        } finally {
+            part.delete();
+        }
+    }
+
+    private static String writeArchive(File folder, File zip, String firstDay, String lastDay, long stops,
+                                       int level, File previousFull) throws Exception {
+        java.util.TreeMap<String, String> referenced = new java.util.TreeMap<>();
+        ArrayList<String> paths;
+        if (previousFull == null) paths = packPaths(folder);
+        else {
+            paths = new ArrayList<>(Arrays.asList(ROOT_FILES));
+            try (ZipFile base = new ZipFile(previousFull)) {
+                ZipEntry manifest = base.getEntry(MANIFEST);
+                if (manifest == null || manifest.getSize() < 1 || manifest.getSize() > 16384 ||
+                        base.getEntry("schedule-only") != null) throw new IOException("נדרשת חבילה מלאה תקינה");
+                byte[] bytes = new byte[(int) manifest.getSize()];
+                try (java.io.DataInputStream input = new java.io.DataInputStream(base.getInputStream(manifest))) {
+                    input.readFully(bytes);
+                }
+                String content = new String(bytes, StandardCharsets.US_ASCII);
+                if (!content.startsWith("PocketIL-Transit-Pack 1\ntimetable-schema 3\n"))
+                    throw new IOException("גרסת החבילה אינה נתמכת");
+                java.util.Set<String> seen = new HashSet<>();
+                for (String row : content.split("\n")) {
+                    if (!row.startsWith("file foot/")) continue;
+                    if (!row.matches("file foot/[a-z_]+ [1-9][0-9]{0,9} [a-f0-9]{64}"))
+                        throw new IOException("Invalid graph reference");
+                    String[] fields = row.split(" ");
+                    String name = fields[1].substring(5);
+                    ZipEntry component = base.getEntry(fields[1]);
+                    if (!seen.add(name) || component == null || component.getSize() != Long.parseLong(fields[2]))
+                        throw new IOException("Incomplete graph reference");
+                    referenced.put(fields[1], row);
+                    paths.add(fields[1]);
+                }
+                if (!seen.containsAll(Arrays.asList(GRAPH_FILES))) throw new IOException("Missing graph");
+                seen.removeAll(Arrays.asList(GRAPH_FILES));
+                seen.removeAll(Arrays.asList(OPTIONAL_GRAPH_FILES));
+                if (!seen.isEmpty()) throw new IOException("Unexpected graph component");
+            }
+            java.util.Collections.sort(paths);
+        }
         StringBuilder text = manifestHeader(firstDay, lastDay, stops);
         java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[128 * 1024];
         try (ZipOutputStream out = new ZipOutputStream(
                 new BufferedOutputStream(new FileOutputStream(zip), 128 * 1024))) {
             out.setLevel(level);
+            if (previousFull != null) {
+                out.putNextEntry(new ZipEntry("schedule-only"));
+                out.closeEntry();
+            }
             for (String path : paths) {
+                if (referenced.containsKey(path)) {
+                    text.append(referenced.get(path)).append('\n');
+                    continue;
+                }
                 File f = new File(folder, path);
-                if (!f.isFile()) throw new IOException("not a regular pack file");
+                if (!f.isFile() || f.length() == 0) throw new IOException("Missing or empty pack component: " + path);
                 digest.reset();
                 out.putNextEntry(new ZipEntry(path));
                 try (InputStream in = new FileInputStream(f)) {
@@ -1387,7 +1468,7 @@ public final class TransitPackBuilder {
     }
 
     /** The pack's own files, in manifest order, after checking that nothing else is there. */
-    private static ArrayList<String> packPaths(File folder) throws IOException {
+    public static ArrayList<String> packPaths(File folder) throws IOException {
         HashSet<String> names = new HashSet<>();
         File[] children = folder.listFiles();
         if (children == null) throw new IOException("cannot list pack directory");

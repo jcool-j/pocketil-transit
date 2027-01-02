@@ -5,11 +5,13 @@ on:
     paths:
       - 'android/**'
       - 'core/**'
+      - 'shared/assets/**'
       - '.github/workflows/android-tool.yml'
   pull_request:
     paths:
       - 'android/**'
       - 'core/**'
+      - 'shared/assets/**'
       - '.github/workflows/android-tool.yml'
   workflow_dispatch:
 
@@ -33,8 +35,9 @@ jobs:
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: pocketil-transit-tool-apk
           path: android/app/build/outputs/apk/debug/*.apk

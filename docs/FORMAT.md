@@ -1,13 +1,13 @@
 # PocketIL transit generation, format 1
 
-This is a local format and store contract, not a release or publication path.
-`manifest_private.py --private-local-test FOLDER` requires one complete staged
-directory, derives coverage and dense stop-count metadata from private schema-3
-SQLite, and writes a new `generation.manifest`. It prints its SHA-256. The
-reader must receive that SHA-256 from a trusted external catalog or a local
-trusted test pin. It must never trust a digest supplied by an untrusted pack.
+The Android and desktop helpers call `TransitPackBuilder.sealAndZip`. The output
+is a ZIP with its components at the root. The builder hashes each component
+while compressing it, appends the manifest, closes the ZIP, then replaces the
+previous export. Never upload a real feed or the resulting ZIP to this repository.
 
-The manifest is ASCII with LF, a final newline and no blank lines. It starts:
+## Manifest
+
+`generation.manifest` uses ASCII, LF, a final newline and no blank lines.
 
 ```
 PocketIL-Transit-Pack 1
@@ -16,23 +16,37 @@ coverage YYYY-MM-DD YYYY-MM-DD
 stops COUNT
 ```
 
-Then one `file PATH BYTE_COUNT SHA256` line per regular file, sorted by exact
-relative path. The fixed top-level component names are `timetable.sqlite`,
-`fares.pifr`, `geometry.bin`, and `foot/` with the GraphHopper foot profile's
-required files. An optional `foot/turn_costs` is accepted if listed and verified.
-Extra files (including SQLite sidecars), symlinks and subdirectories are not
-accepted. File hashes are over every byte and are checked in bounded chunks.
-A signed or otherwise trusted catalog must publish the correct digest for each
-eligible pack. Checksums do not prove that a producer assembled semantically
-compatible files or had authority to distribute them.
+One `file PATH BYTE_COUNT SHA256` line follows for each component, sorted
+lexicographically by exact relative path. SHA-256 is lowercase hexadecimal
+over the uncompressed bytes. The manifest excludes itself. Coverage includes
+both endpoints, at most 99 days apart. The timetable uses Israel service
+dates, respects calendar exceptions, and may include times after midnight.
+Exceptional dates are excluded from the regular weekdays used for estimates.
 
-Only a verified staging directory under app-private store control becomes a
-named generation. The pointer switches through Android AtomicFile after all
-checks pass. Old readers retain their directory. Rollback requires a trusted
-prior digest and rechecks the retained pack before switching. The owner of the
-store must serialize writers and keep staged and active files immutable for
-readers. An interrupted activation can leave a complete orphan directory for
-later cleanup without activating it. The production archive unpacker, trusted
-catalog, semantic pack verification, storage budgets and active-reader-aware
-cleanup policy are separate gates. Local checksum tests use synthetic bytes;
-`geometry.bin`'s production encoding and shape reader are not implemented here.
+- `timetable.sqlite`, `fares.pifr`, `geometry.bin`
+- Under `foot/`, the required GraphHopper files are `nodes`, `edges`,
+  `properties`, `location_index`, `geometry`, `edgekv_keys`, `edgekv_vals`,
+  `nodes_ch_foot` and `shortcuts_foot`. The optional `turn_costs` file must
+  appear in the manifest if included.
+
+## Trust and replacement
+
+PocketIL extracts only named components to private staging. It computes
+a digest of the manifest locally and checks each component before activating
+the generation. These hashes detect corruption. Anyone who can rewrite the
+whole ZIP can also rewrite its manifest. There is no producer signature or
+authenticated distribution catalog. Import only a package from a trusted source.
+
+An atomic app-private record holds the current and previous digests. Importing
+the same ZIP again preserves the prior generation. Rollback verifies that
+generation again before switching. The user can explicitly remove older generations
+while retaining the verified current and previous generations.
+
+## Schedule update
+
+The schedule ZIP has a zero-length `schedule-only` entry and the three root
+components plus a full manifest. Its sorted `foot/` rows reference the exact
+graph hashes and sizes from a prior full ZIP. It carries no graph files.
+The reader requires an intact, matching installed graph, links its immutable
+files into staging where possible, and verifies the complete generation before
+activation. Export from PocketIL always includes the entire graph.

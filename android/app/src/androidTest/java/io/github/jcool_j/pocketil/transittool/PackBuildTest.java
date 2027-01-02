@@ -3,7 +3,11 @@ package io.github.jcool_j.pocketil.transittool;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
-import android.util.Log;
+import android.content.Intent;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -14,16 +18,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 import static org.junit.Assert.assertTrue;
 
 /**
- * The tool's real build, run on the device it is installed on: the same entry the
- * button calls, with no screen and no taps, so the whole chain can be proved in CI.
+ * The tool's real build, run on the device it is installed on: launch the real activity
+ * and click the Hebrew build button, including font loading and recovery.
  * It writes the pack into the tool's external files directory for the harness to
  * pull, and logs where the time, the memory and the bytes go.
  *
@@ -34,32 +36,73 @@ import static org.junit.Assert.assertTrue;
  */
 public final class PackBuildTest {
 
-    private static final String TAG = "PackBuild";
+    private static TextView find(View v, String label) {
+        if (v instanceof TextView text && label.contentEquals(text.getText())) return text;
+        if (v instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView result = find(group.getChildAt(i), label);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
 
     @Test
     public void buildsThePackOnTheDevice() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        List<String> phases = new ArrayList<>();
-        final long started = System.currentTimeMillis();
-        final long[] peakHeap = {0};
-        final long[] last = {started};
-
-        File zip = PackWork.build(context, text -> {
-            long now = System.currentTimeMillis();
-            Runtime runtime = Runtime.getRuntime();
-            long used = runtime.totalMemory() - runtime.freeMemory();
-            peakHeap[0] = Math.max(peakHeap[0], used);
-            String line = "phase " + (now - started) / 1000 + "s (+" + (now - last[0]) + "ms) heap "
-                    + used / (1024 * 1024) + "MB " + text;
-            last[0] = now;
-            phases.add(line);
-            Log.i(TAG, line);
-            System.out.println("TOOL " + line);
-        });
-        long elapsed = System.currentTimeMillis() - started;
-        for (String line : phases) System.out.println("TOOL " + line);
-        System.out.println("TOOL build: " + elapsed / 1000 + "s total, peak heap " + peakHeap[0] / (1024 * 1024) + "MB");
-
+        // Simulate a process death midway through writing the resume marker.
+        File work = new File(context.getExternalFilesDir(null), "build");
+        File incomplete = new File(work, "pack");
+        assertTrue(incomplete.isDirectory() || incomplete.mkdirs());
+        java.nio.file.Files.write(new File(work, "build.txt").toPath(), new byte[]{'2', '0'});
+        java.nio.file.Files.write(new File(incomplete, "timetable.sqlite").toPath(), new byte[]{0});
+        var driver = InstrumentationRegistry.getInstrumentation();
+        var activity = (MainActivity) driver.startActivitySync(new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        long started = SystemClock.elapsedRealtime();
+        long peakHeap = 0;
+        try {
+            View root = activity.findViewById(android.R.id.content);
+            TextView build = find(root, "הורדה ובנייה");
+            TextView save = find(root, android.os.Build.VERSION.SDK_INT >= 29 ? "שמירה להורדות" : "שמירת קובץ");
+            assertTrue("missing helper buttons", build != null && save != null);
+            driver.runOnMainSync(build::performClick);
+            boolean[] state = new boolean[2];
+            while (SystemClock.elapsedRealtime() - started < 2400000) {
+                SystemClock.sleep(500);
+                Runtime runtime = Runtime.getRuntime();
+                peakHeap = Math.max(peakHeap, runtime.totalMemory() - runtime.freeMemory());
+                driver.runOnMainSync(() -> {
+                    state[0] = build.isEnabled();
+                    state[1] = save.isEnabled();
+                });
+                if (state[0]) break;
+            }
+            assertTrue("build did not finish", state[0]);
+            assertTrue("save not enabled after retry", state[1]);
+            assertTrue("interrupted record not cleared", !new File(work, "build.txt").exists());
+            TextView update = find(root, "עדכון לוחות זמנים בלבד");
+            assertTrue("missing update control", update != null && update.isEnabled());
+            driver.runOnMainSync(update::performClick);
+            long until = SystemClock.elapsedRealtime() + 2400000;
+            do {
+                SystemClock.sleep(500);
+                driver.runOnMainSync(() -> state[0] = build.isEnabled());
+            } while (!state[0] && SystemClock.elapsedRealtime() < until);
+            File delta = new File(work, PackWork.UPDATE);
+            assertTrue("update did not finish", state[0] && delta.isFile());
+            try (ZipFile archive = new ZipFile(delta)) {
+                assertTrue("missing delta marker", archive.getEntry("schedule-only") != null);
+                assertTrue("unexpected graph", archive.getEntry("foot/nodes") == null);
+            }
+            copy(delta, new File(context.getExternalFilesDir(null), "schedule.zip"));
+        } finally {
+            driver.runOnMainSync(activity::finish);
+        }
+        File zip = PackWork.fullExport(context);
+        assertTrue("export did not survive leaving activity", zip != null);
+        long elapsed = SystemClock.elapsedRealtime() - started;
+        System.out.println("TOOL full plus update: " + elapsed / 1000 + "s total, peak heap " + peakHeap / (1024 * 1024) + "MB");
         assertTrue("the tool wrote no pack", zip.isFile() && zip.length() > 0);
         System.out.println("TOOL pack: " + zip.length() + " bytes");
 

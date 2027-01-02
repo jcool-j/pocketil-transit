@@ -5,15 +5,13 @@ name: Tool release
 # carry a tool that does not match the source it claims.
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'tool-*'
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,21 +25,43 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Build the Android tool
+      - name: Build and verify the signed Android tool
         working-directory: android
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-        run: gradle :app:assembleDebug --no-daemon
+          TOOL_KEYSTORE: ${{ secrets.TOOL_KEYSTORE_BASE64 }}
+          TRANSIT_TOOL_KEYSTORE_PASSWORD: ${{ secrets.TOOL_KEYSTORE_PASSWORD }}
+          TRANSIT_TOOL_KEY_ALIAS: ${{ secrets.TOOL_KEY_ALIAS }}
+          TRANSIT_TOOL_KEY_PASSWORD: ${{ secrets.TOOL_KEY_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.TOOL_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${TOOL_KEYSTORE:?Missing helper signing key}"
+          : "${TRANSIT_TOOL_KEYSTORE_PASSWORD:?}" "${TRANSIT_TOOL_KEY_ALIAS:?}" "${TRANSIT_TOOL_KEY_PASSWORD:?}"
+          [[ "$EXPECTED_SIGNER" =~ ^[0-9a-f]{64}$ ]]
+          umask 077
+          export TRANSIT_TOOL_KEYSTORE="$RUNNER_TEMP/helper.keystore"
+          trap 'rm -f "$TRANSIT_TOOL_KEYSTORE"' EXIT
+          printf '%s' "$TOOL_KEYSTORE" | base64 --decode > "$TRANSIT_TOOL_KEYSTORE"
+          unset TOOL_KEYSTORE
+          gradle :app:assembleRelease --no-daemon
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          certificates=$("$signer" verify --print-certs app/build/outputs/apk/release/app-release.apk)
+          actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' <<< "$certificates")
+          [[ "$actual" == "$EXPECTED_SIGNER" ]]
 
       - name: Build the computer tool
         run: mvn -B -q -f desktop/pom.xml package
+
+      - name: Verify the packaged CLI with invented data
+        run: python3 desktop/tests/smoke.py
 
       - name: Name the files the README links to
         run: |
           set -euo pipefail
           mkdir -p out
-          cp android/app/build/outputs/apk/debug/app-debug.apk out/pocketil-transit-tool.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/pocketil-transit-tool.apk
           cp desktop/target/pocketil-transit-tool.jar out/pocketil-transit-tool.jar
           printf '@echo off\r\njava -jar "%%~dp0pocketil-transit-tool.jar"\r\n' > out/pocketil-transit-tool.bat
           ls -l out

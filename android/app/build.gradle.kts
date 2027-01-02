@@ -8,13 +8,14 @@ android {
         applicationId = "io.github.jcool_j.pocketil.transittool"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     sourceSets {
         getByName("main") {
+            assets.srcDir("../../shared/assets")
             java.srcDirs("src/main/java", "../../core/src")
         }
     }
@@ -24,17 +25,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // Release signing comes from the environment, the same way the PocketIL app
-    // does it. Without it the release build falls back to the debug key so a
-    // local build never breaks.
+    // Missing release credentials leave the release variant unsigned. Never
+    // silently substitute a debug certificate in a distributable build.
     signingConfigs {
         create("release") {
-            val ksPath = System.getenv("POCKETIL_KEYSTORE")
+            val ksPath = System.getenv("TRANSIT_TOOL_KEYSTORE")
             if (!ksPath.isNullOrEmpty() && file(ksPath).exists()) {
                 storeFile = file(ksPath)
-                storePassword = System.getenv("POCKETIL_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("POCKETIL_KEY_ALIAS") ?: "pocketil"
-                keyPassword = System.getenv("POCKETIL_KEY_PASSWORD")
+                storePassword = System.getenv("TRANSIT_TOOL_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("TRANSIT_TOOL_KEY_ALIAS")
+                keyPassword = System.getenv("TRANSIT_TOOL_KEY_PASSWORD")
             }
         }
     }
@@ -46,9 +46,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            val ksPath = System.getenv("POCKETIL_KEYSTORE")
+            val ksPath = System.getenv("TRANSIT_TOOL_KEYSTORE")
             signingConfig = if (!ksPath.isNullOrEmpty() && file(ksPath).exists())
-                signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+                signingConfigs.getByName("release") else null
         }
     }
 }

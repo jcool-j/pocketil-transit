@@ -4,11 +4,9 @@ import io.github.jcool_j.pocketil.transit.build.JdbcDb;
 import io.github.jcool_j.pocketil.transit.build.TransferBinder;
 import io.github.jcool_j.pocketil.transit.build.TransitPackBuilder;
 
-import java.awt.BorderLayout;
 import java.awt.ComponentOrientation;
 import java.awt.Desktop;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -16,37 +14,31 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
-import javax.swing.BorderFactory;
-import javax.swing.BoxLayout;
-import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 /**
  * Standalone desktop tool: downloads the Ministry of Transport feed and the
  * pedestrian graph, builds the PocketIL offline transit pack, and leaves the
- * pack folder ready to copy to the phone and import in PocketIL.
+ * single ZIP ready to copy to the phone and import in PocketIL.
  *
  * <p>Run without arguments for the window, or with {@code --cli <folder>} for a
  * headless build into that folder.
  */
 public final class TransitPackDesktop {
+    private static final String UPDATE = "pocketil-transit-schedule.zip";
+    private String lastOutput = TransitPackDesktop.PACK_ZIP;
     private static final String PACK_ZIP = "pocketil-transit-pack.zip";
 
     static final String FEED = "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip";
@@ -63,21 +55,27 @@ public final class TransitPackDesktop {
     private volatile boolean busy;
 
     public static void main(String[] args) throws Exception {
-        if (args.length >= 2 && "--cli".equals(args[0])) {
+        if (args.length > 0 && "--cli".equals(args[0])) {
+            if (args.length < 2 || args.length % 2 != 0)
+                throw new IllegalArgumentException("--cli <folder> [--feed <zip>] [--foot <zip> | --base <full-pack.zip>]");
             File out = new File(args[1]);
             File feed = null;
             File foot = null;
+            File base = null;
             for (int i = 2; i + 1 < args.length; i += 2) {
-                if ("--feed".equals(args[i])) feed = new File(args[i + 1]);
-                else if ("--foot".equals(args[i])) foot = new File(args[i + 1]);
+                if ("--feed".equals(args[i]) && feed == null) feed = new File(args[i + 1]);
+                else if ("--foot".equals(args[i]) && foot == null && base == null) foot = new File(args[i + 1]);
+                else if ("--base".equals(args[i]) && foot == null && base == null) base = new File(args[i + 1]);
+                else throw new IllegalArgumentException("Unknown or repeated CLI option");
             }
-            System.out.println(run(out, s -> System.out.println("[status] " + s), feed, foot));
+            System.out.println(run(out, s -> System.out.println("[status] " + s), feed, foot, base));
             return;
         }
-        if (args.length >= 2 && "--screenshot".equals(args[0])) {
+        if (args.length == 2 && "--screenshot".equals(args[0])) {
             new TransitPackDesktop().screenshot(new File(args[1]));
             return;
         }
+        if (args.length != 0) throw new IllegalArgumentException("--cli <folder> [--feed <zip>] [--foot <zip> | --base <full-pack.zip>]");
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         SwingUtilities.invokeLater(() -> new TransitPackDesktop().show());
     }
@@ -94,19 +92,42 @@ public final class TransitPackDesktop {
 
     /** The whole screen, built the same way the window and the screenshot use it. */
     private JPanel screen() {
-        download.addActionListener(e -> runAsync(() -> {
-            work = Files.createTempDirectory("pocketil-transit").toFile();
-            say(run(new File(work, "pack"), line -> {
-                say(line);
-                state.setText(line);
-            }));
-            open.setEnabled(true);
-        }));
+        download.addActionListener(e -> {
+            JFileChooser chooser = new JFileChooser();
+            chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            chooser.setDialogTitle("בחירת תיקייה לשמירת החבילה");
+            chooser.applyComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
+            if (chooser.showDialog(null, "שמירה כאן") != JFileChooser.APPROVE_OPTION) return;
+            File folder = chooser.getSelectedFile();
+            File full = new File(folder, PACK_ZIP);
+            int option = full.isFile() ? JOptionPane.showOptionDialog(null,
+                    "יש בתיקייה חבילה מלאה. איזה קובץ להכין?", "עדכון נתוני תחבורה",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                    new String[]{"לוחות זמנים בלבד", "חבילה מלאה", "ביטול"}, null) : 1;
+            if (option != 0 && option != 1) return;
+            String output = option == 0 ? UPDATE : PACK_ZIP;
+            if (new File(folder, output).exists() && JOptionPane.showConfirmDialog(null,
+                    "להחליף את החבילה הקיימת לאחר הצלחת הבנייה?", "שמירה",
+                    JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+            runAsync(() -> {
+                say(run(folder, line -> SwingUtilities.invokeLater(() -> {
+                    log.append(line);
+                    state.setText(line);
+                }), null, null, option == 0 ? full : null));
+                SwingUtilities.invokeLater(() -> {
+                    work = folder;
+                    lastOutput = output;
+                    state.setText("החבילה מוכנה לייבוא ב־PocketIL");
+                });
+            });
+        });
         open.addActionListener(e -> {
             try {
-                File pack = new File(work, PACK_ZIP);
+                File pack = new File(work, lastOutput);
                 if (!pack.isFile()) throw new IllegalStateException("החבילה עוד לא נבנתה");
-                if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(pack.getParentFile());
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
+                    Desktop.getDesktop().open(pack.getParentFile());
+                else JOptionPane.showMessageDialog(null, pack.getAbsolutePath());
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(null, ex.getMessage(), "שגיאה", JOptionPane.ERROR_MESSAGE);
             }
@@ -115,7 +136,7 @@ public final class TransitPackDesktop {
         DesktopUi.Card status = ui.statusCard("מצב החבילה", state);
         return ui.screen("בונה חבילת תחבורה ציבורית",
                 "הכלי מוריד את נתוני משרד התחבורה, בונה מהם את חבילת הניווט בתחבורה ציבורית "
-                        + "ושומר תיקייה. את התיקייה מייבאים ב-PocketIL: הגדרות · ניווט ותחבורה ציבורית · ייבוא.",
+                        + "ושומר קובץ ZIP. את הקובץ מייבאים ב-PocketIL: הגדרות · ניווט ותחבורה ציבורית · ייבוא.",
                 status, state, download, open, log);
     }
 
@@ -158,7 +179,7 @@ public final class TransitPackDesktop {
                 task.run();
             } catch (Throwable t) {
                 say("שגיאה: " + t);
-                state.setText("נכשל");
+                SwingUtilities.invokeLater(() -> state.setText("נכשל בשלב " + state.getText()));
                 SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null,
                         String.valueOf(t.getMessage()), "שגיאה", JOptionPane.ERROR_MESSAGE));
             } finally {
@@ -170,7 +191,7 @@ public final class TransitPackDesktop {
 
     private void setEnabled(boolean on) {
         download.setEnabled(on);
-        if (!on) open.setEnabled(false);
+        open.setEnabled(on && work != null && new File(work, lastOutput).isFile());
     }
 
     private void say(String line) {
@@ -181,33 +202,50 @@ public final class TransitPackDesktop {
         void run() throws Exception;
     }
 
-    /** Downloads the feed and builds a sealed pack in {@code packDir}. */
-    static String run(File packDir, TransitPackBuilder.Progress status) throws Exception {
-        return run(packDir, status, null, null);
+    /** Build in isolation. Never delete a user's existing files in the chosen directory. */
+    static String run(File destination, TransitPackBuilder.Progress status, File localFeed, File localFoot)
+            throws Exception {
+        return run(destination, status, localFeed, localFoot, null);
     }
 
-    /** The same, with the feed and the walking graph already on disk: a slow line
-     * or an unreachable ministry host must not stop a build the user has the files
-     * for, and CI has to be able to build from a file it fetched itself. */
-    static String run(File packDir, TransitPackBuilder.Progress status, File localFeed, File localFoot)
-            throws Exception {
+    static String run(File destination, TransitPackBuilder.Progress status, File localFeed, File localFoot,
+                      File base) throws Exception {
+        Files.createDirectories(destination.toPath());
+        File output = new File(destination, base == null ? PACK_ZIP : UPDATE);
+        if (base != null && (!base.isFile() || output.getCanonicalFile().equals(base.getCanonicalFile())))
+            throw new IOException("נדרש קובץ חבילה מלאה נפרד");
+        if (output.getCanonicalFile().equals(localFeed == null ? null : localFeed.getCanonicalFile())
+                || output.getCanonicalFile().equals(localFoot == null ? null : localFoot.getCanonicalFile()))
+            throw new IOException("Output would replace an input file");
         File tmp = Files.createTempDirectory("pocketil-transit").toFile();
+        try {
+            return build(tmp, output, status, localFeed, localFoot, base);
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static String build(File tmp, File zipOut, TransitPackBuilder.Progress status,
+                                File localFeed, File localFoot, File base) throws Exception {
+        File packDir = new File(tmp, "pack");
         File zip = localFeed != null ? localFeed : new File(tmp, "israel-public-transportation.zip");
         if (localFeed == null) {
             status.status("מוריד את נתוני משרד התחבורה");
-            fetch(FEED, zip, p -> { });
+            fetch(FEED, zip, p -> status.status("הורדת נתוני משרד התחבורה " + p + "%"));
         }
         File footZip = localFoot != null ? localFoot : new File(tmp, "foot.zip");
-        if (localFoot == null) {
+        if (base == null && localFoot == null) {
             status.status("מוריד את גרף ההליכה");
-            fetch(FOOT, footZip, p -> { });
+            fetch(FOOT, footZip, p -> status.status("הורדת גרף ההליכה " + p + "%"));
         }
         if (!packDir.isDirectory() && !packDir.mkdirs()) throw new IOException("cannot create " + packDir);
-        File footTarget = new File(packDir, "foot");
-        if (footTarget.exists()) deleteTree(footTarget);
-        // Only the graph files the pack carries, unpacked straight into the pack.
-        unzip(footZip, footTarget, GRAPH);
-        if (!new File(footTarget, "nodes").isFile()) throw new IOException("foot graph missing from the download");
+        if (base == null) {
+            File footTarget = new File(packDir, "foot");
+            status.status("פותח את גרף ההליכה");
+            // Only the graph files the pack carries, unpacked straight into the pack.
+            unzip(footZip, footTarget, GRAPH);
+            if (!new File(footTarget, "nodes").isFile()) throw new IOException("foot graph missing from the download");
+        } else status.status("עדכון לוחות זמנים בלבד, עם גרף ההליכה מהחבילה המלאה");
         File timetable = new File(packDir, "timetable.sqlite");
         if (timetable.exists() && !timetable.delete()) throw new IOException("cannot replace " + timetable);
 
@@ -222,51 +260,13 @@ public final class TransitPackDesktop {
             // walk apart, or no journey can change line.
             TransferBinder.bind(adapter, status);
         }
-        status.status("חותם את החבילה");
-        String sha = TransitPackBuilder.seal(packDir, pack.firstDay, pack.lastDay, pack.stops);
-        // PocketIL imports one file, not a folder: the pack goes out as a zip whose
-        // entries sit at the root, which is what the app's import reads.
-        status.status("אורז לקובץ אחד לייבוא");
-        File zipOut = new File(packDir.getParentFile(), PACK_ZIP);
-        if (zipOut.exists() && !zipOut.delete()) throw new IOException("cannot replace " + zipOut);
-        zipFolder(packDir, zipOut);
+        status.status("בודק ואורז לקובץ אחד לייבוא");
+        String sha = TransitPackBuilder.sealAndZip(packDir, zipOut, pack.firstDay, pack.lastDay, pack.stops, 6, base);
         return "החבילה מוכנה: " + zipOut + "\n"
                 + "תקופת תוקף: " + pack.firstDay + " עד " + pack.lastDay + "\n"
                 + "נסיעות: " + pack.trips + ", תחנות: " + pack.stops + ", קווים: " + pack.routes + "\n"
                 + "generation.manifest SHA-256: " + sha + "\n"
                 + "מעבירים את הקובץ לטלפון ומייבאים אותו ב-PocketIL: הגדרות · ניווט ותחבורה ציבורית · ייבוא.";
-    }
-
-    /** The pack as the single file PocketIL imports, entries at the root. */
-    static void zipFolder(File dir, File zip) throws IOException {
-        try (java.util.zip.ZipOutputStream out =
-                     new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(zip))) {
-            File[] children = dir.listFiles();
-            if (children == null) throw new IOException("cannot list " + dir);
-            java.util.Arrays.sort(children, java.util.Comparator.comparing(File::getName));
-            for (File child : children) {
-                if (child.isDirectory()) {
-                    File[] nested = child.listFiles();
-                    if (nested == null) throw new IOException("cannot list " + child);
-                    java.util.Arrays.sort(nested, java.util.Comparator.comparing(File::getName));
-                    for (File file : nested) {
-                        put(out, child.getName() + "/" + file.getName(), file);
-                    }
-                } else {
-                    put(out, child.getName(), child);
-                }
-            }
-        }
-    }
-
-    private static void put(java.util.zip.ZipOutputStream out, String name, File file) throws IOException {
-        out.putNextEntry(new java.util.zip.ZipEntry(name));
-        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
-            byte[] buffer = new byte[1 << 16];
-            int count;
-            while ((count = in.read(buffer)) > 0) out.write(buffer, 0, count);
-        }
-        out.closeEntry();
     }
 
     /** Downloads to a temporary name and only then takes the target's place, so an
@@ -303,6 +303,7 @@ public final class TransitPackDesktop {
             if (target.exists() && !target.delete()) throw new IOException("cannot replace " + target);
             if (!part.renameTo(target)) throw new IOException("cannot finish " + target);
         } finally {
+            c.disconnect();
             if (part.exists()) part.delete();
         }
     }
@@ -327,17 +328,6 @@ public final class TransitPackDesktop {
     private static final java.util.Set<String> GRAPH = java.util.Set.of(
             "nodes", "edges", "properties", "location_index", "geometry",
             "edgekv_keys", "edgekv_vals", "nodes_ch_foot", "shortcuts_foot", "turn_costs");
-
-    static void copyTree(File from, File to) throws IOException {
-        if (!to.isDirectory() && !to.mkdirs()) throw new IOException("cannot create " + to);
-        File[] children = from.listFiles();
-        if (children == null) throw new IOException("cannot list " + from);
-        for (File child : children) {
-            Path target = new File(to, child.getName()).toPath();
-            if (child.isDirectory()) copyTree(child, target.toFile());
-            else Files.copy(child.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
 
     static void deleteTree(File file) {
         File[] children = file.listFiles();

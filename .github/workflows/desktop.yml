@@ -5,11 +5,13 @@ on:
     paths:
       - 'desktop/**'
       - 'core/**'
+      - 'shared/assets/**'
       - '.github/workflows/desktop.yml'
   pull_request:
     paths:
       - 'desktop/**'
       - 'core/**'
+      - 'shared/assets/**'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
@@ -18,7 +20,11 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -28,9 +34,13 @@ jobs:
           cache: maven
       - name: Build the tool
         run: mvn -B -f desktop/pom.xml package
-      - name: Show what was built
-        run: ls -l desktop/target/*.jar
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exercise the packaged JAR offline
+        run: python desktop/tests/smoke.py
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && runner.os == 'Linux'
         with:
           name: pocketil-transit-tool
           path: desktop/target/pocketil-transit-tool.jar
